@@ -65,6 +65,37 @@ class IdentityServiceTest {
     }
 
     @Test
+    void buildSessionPreservesLegacyRoleAndPermissionResponseContractUntilApprovedGrantCutover() {
+        UUID organizationId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID userId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        when(identityRepository.findUserProfileById(eq(userId))).thenReturn(Optional.of(new DbUserProfile(
+            userId,
+            organizationId,
+            "Alice Patel",
+            "alice@example.com",
+            "ACTIVE",
+            "admin",
+            "[]",
+            null,
+            "active"
+        )));
+        when(identityRepository.findCustomerIdsForUser(eq(userId))).thenReturn(List.of("CUST-000124"));
+
+        var response = identityService.buildSession(userId);
+
+        assertThat(response.role()).isEqualTo("admin");
+        assertThat(response.effectiveRoles()).containsExactly("user", "admin");
+        assertThat(response.effectivePermissions()).containsExactly(
+            "dashboard:view",
+            "customers:manage",
+            "vehicles:manage",
+            "products:view",
+            "users:manage"
+        );
+        assertThat(response.managedCustomerIds()).containsExactly("CUST-000124");
+    }
+
+    @Test
     void buildUserContext_buildsImmediateRelationsAndPathToRoot() {
         UUID orgId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         UUID treeId = UUID.fromString("22222222-2222-2222-2222-222222222222");
