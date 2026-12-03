@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 @Service
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class DatabricksAccessService {
 
     private final DatabricksAccessRepository repository;

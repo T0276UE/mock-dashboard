@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 
 @Repository
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class AccessGrantRepository {
 
     private final NamedParameterJdbcTemplate jdbc;

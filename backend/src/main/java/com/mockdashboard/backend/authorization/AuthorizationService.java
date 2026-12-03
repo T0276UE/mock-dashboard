@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Optional;
 
 @Service
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class AuthorizationService {
 
     private final UserRepository userRepository;

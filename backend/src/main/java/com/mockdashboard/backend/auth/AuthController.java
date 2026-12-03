@@ -27,7 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @RestController
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 

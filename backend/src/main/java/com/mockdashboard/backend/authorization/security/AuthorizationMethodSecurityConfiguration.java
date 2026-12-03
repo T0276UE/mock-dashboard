@@ -8,7 +8,7 @@ import org.springframework.security.access.expression.method.MethodSecurityExpre
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 
 @Configuration
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 @EnableMethodSecurity
 public class AuthorizationMethodSecurityConfiguration {
 

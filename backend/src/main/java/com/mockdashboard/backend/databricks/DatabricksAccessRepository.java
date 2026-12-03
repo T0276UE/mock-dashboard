@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Objects;
 
 @Repository
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class DatabricksAccessRepository {
 
     private final JdbcTemplate jdbcTemplate;

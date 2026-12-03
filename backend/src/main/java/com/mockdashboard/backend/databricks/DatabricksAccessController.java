@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 @RequestMapping("/api/v1")
 public class DatabricksAccessController {
 

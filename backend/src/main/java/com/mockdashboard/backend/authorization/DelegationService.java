@@ -15,7 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 @Service
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class DelegationService {
 
     private final AuthorizationService authorizationService;

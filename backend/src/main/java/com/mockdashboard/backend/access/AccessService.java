@@ -13,7 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 
 @Service
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class AccessService {
 
     private final Map<String, AccessUser> users = new LinkedHashMap<>();

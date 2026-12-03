@@ -15,7 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 @RestController
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 @RequestMapping("/api/v1/users")
 public class UsersController {
 

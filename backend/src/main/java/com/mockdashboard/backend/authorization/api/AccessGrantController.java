@@ -23,7 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 @RestController
-@Profile("local")
+@Profile("local & !postgres & !production")
 @RequestMapping("/api/v1/users/authorization")
 public class AccessGrantController {
 
