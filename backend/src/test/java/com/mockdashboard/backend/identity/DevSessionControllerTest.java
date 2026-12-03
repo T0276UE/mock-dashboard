@@ -13,6 +13,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.context.annotation.Import;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,7 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = DevSessionController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@ActiveProfiles("postgres")
+@Import(AuthenticatedMarketplaceUserService.class)
+@ActiveProfiles({"postgres", "development-auth"})
 class DevSessionControllerTest {
 
     @Autowired
@@ -123,9 +125,20 @@ class DevSessionControllerTest {
         UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
 
         SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of()));
+        context.setAuthentication(new UsernamePasswordAuthenticationToken(
+            MarketplaceUserPrincipal.development(userId),
+            null,
+            List.of()
+        ));
         SecurityContextHolder.setContext(context);
 
+        when(identityService.requireUserById(userId.toString())).thenReturn(new DbAppUser(
+            userId,
+            UUID.fromString("11111111-1111-1111-1111-111111111111"),
+            "Alex User",
+            "alex@example.test",
+            "ACTIVE"
+        ));
         when(identityService.buildUserContext(eq(userId))).thenReturn(new MeContextResponse(
             userId,
             UUID.fromString("11111111-1111-1111-1111-111111111111"),

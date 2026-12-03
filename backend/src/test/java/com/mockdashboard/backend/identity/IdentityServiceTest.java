@@ -1,6 +1,7 @@
 package com.mockdashboard.backend.identity;
 
 import tools.jackson.databind.ObjectMapper;
+import com.mockdashboard.backend.access.AccessUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -93,6 +94,31 @@ class IdentityServiceTest {
             "users:manage"
         );
         assertThat(response.managedCustomerIds()).containsExactly("CUST-000124");
+    }
+
+    @Test
+    void listAccessUsersUsesOrganizationScopedProfiles() {
+        UUID organizationId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID userId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        when(identityRepository.findTreeHeadByOrganizationId(eq(organizationId))).thenReturn(Optional.empty());
+        when(identityRepository.findActiveUserProfiles(eq(organizationId))).thenReturn(List.of(new DbUserProfile(
+            userId,
+            organizationId,
+            "Alice Patel",
+            "alice@example.com",
+            "ACTIVE",
+            "user",
+            "[]",
+            null,
+            "active"
+        )));
+        when(identityRepository.findCustomerIdsForUser(eq(userId))).thenReturn(List.of());
+
+        var users = identityService.listAccessUsers(organizationId);
+
+        assertThat(users).extracting(AccessUser::userId).containsExactly(userId.toString());
+        verify(identityRepository).findActiveUserProfiles(eq(organizationId));
+        verify(identityRepository, never()).findActiveUserProfiles();
     }
 
     @Test

@@ -1,0 +1,225 @@
+package com.mockdashboard.backend.access;
+
+import com.mockdashboard.backend.authorization.EffectivePermissionsResolver;
+import com.mockdashboard.backend.authorization.PermissionAuthorizationService;
+import com.mockdashboard.backend.config.CsrfTokenController;
+import com.mockdashboard.backend.config.SecurityConfig;
+import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
+import com.mockdashboard.backend.identity.DbAppUser;
+import com.mockdashboard.backend.identity.DevSessionController;
+import com.mockdashboard.backend.identity.DevSessionResponse;
+import com.mockdashboard.backend.identity.IdentityService;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.util.List;
+import java.util.UUID;
+
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = {
+    PostgresAccessController.class,
+    DevSessionController.class,
+    CsrfTokenController.class
+})
+@AutoConfigureMockMvc
+@Import({
+    SecurityConfig.class,
+    AuthenticatedMarketplaceUserService.class,
+    PermissionAuthorizationService.class
+})
+@ActiveProfiles({"postgres", "development-auth"})
+class PostgresUserListAuthorizationIntegrationTest {
+
+    private static final UUID USER_ID = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+    private static final UUID ORGANIZATION_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private IdentityService identityService;
+
+    @MockitoBean
+    private EffectivePermissionsResolver permissionsResolver;
+
+    @BeforeEach
+    void setUp() {
+        SecurityContextHolder.clearContext();
+        when(identityService.requireUserById(USER_ID.toString())).thenReturn(new DbAppUser(
+            USER_ID,
+            ORGANIZATION_ID,
+            "Alex User",
+            "alex@example.test",
+            "ACTIVE"
+        ));
+        when(identityService.buildSession(USER_ID)).thenReturn(new SessionMeResponse(
+            USER_ID.toString(),
+            "Alex User",
+            "admin",
+            "active",
+            List.of("user", "admin"),
+            List.of("legacy:permission"),
+            List.of("CUSTOMER-1")
+        ));
+    }
+
+    @Test
+    void missingAuthenticationGets401() throws Exception {
+        mockMvc.perform(get("/api/v1/users"))
+            .andExpect(status().isUnauthorized());
+
+        verify(permissionsResolver, never()).hasPermission(
+            eq(USER_ID),
+            eq("users:read"),
+            eq("organization"),
+            eq(ORGANIZATION_ID.toString())
+        );
+    }
+
+    @Test
+    void matchingOrganizationGrantReturnsOnlyOrganizationScopedRowsAndIgnoresActorHeader() throws Exception {
+        when(permissionsResolver.hasPermission(USER_ID, "users:read", "organization", ORGANIZATION_ID.toString()))
+            .thenReturn(true);
+        when(identityService.listAccessUsers(ORGANIZATION_ID)).thenReturn(List.of(
+            new AccessUser(USER_ID.toString(), "Alex User", "alex@example.test", null, "admin", List.of(), "active")
+        ));
+        MockHttpSession session = establishAdminSession();
+
+        mockMvc.perform(get("/api/v1/users")
+                .session(session)
+                .header("X-User-ID", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].userId").value(USER_ID.toString()))
+            .andExpect(jsonPath("$[1]").doesNotExist());
+
+        verify(permissionsResolver).hasPermission(
+            USER_ID,
+            "users:read",
+            "organization",
+            ORGANIZATION_ID.toString()
+        );
+        verify(identityService).listAccessUsers(ORGANIZATION_ID);
+    }
+
+    @Test
+    void administratorRoleWithoutDirectGrantGets403() throws Exception {
+        when(permissionsResolver.hasPermission(USER_ID, "users:read", "organization", ORGANIZATION_ID.toString()))
+            .thenReturn(false);
+        MockHttpSession session = establishAdminSession();
+
+        mockMvc.perform(get("/api/v1/users").session(session))
+            .andExpect(status().isForbidden());
+
+        verify(identityService, never()).listAccessUsers(ORGANIZATION_ID);
+    }
+
+    @Test
+    void resolverFailureReturns503WithoutDatabaseDetails() throws Exception {
+        when(permissionsResolver.hasPermission(USER_ID, "users:read", "organization", ORGANIZATION_ID.toString()))
+            .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("private database detail"));
+        MockHttpSession session = establishAdminSession();
+
+        mockMvc.perform(get("/api/v1/users").session(session))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.message").value("Authorization data is temporarily unavailable"))
+            .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not("private database detail")));
+    }
+
+    @Test
+    void sessionResponseDtoContractRemainsUnchanged() throws Exception {
+        MockHttpSession session = establishAdminSession();
+
+        mockMvc.perform(get("/api/v1/session/me").session(session))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.userId").value(USER_ID.toString()))
+            .andExpect(jsonPath("$.effectiveRoles[1]").value("admin"))
+            .andExpect(jsonPath("$.effectivePermissions[0]").value("legacy:permission"))
+            .andExpect(jsonPath("$.managedCustomerIds[0]").value("CUSTOMER-1"))
+            .andExpect(jsonPath("$.authenticated").doesNotExist());
+    }
+
+    @Test
+    void developmentSessionMutationRequiresCsrfTokenExchange() throws Exception {
+        String body = """
+            {"userId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1"}
+            """;
+
+        mockMvc.perform(post("/api/v1/dev/session")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isForbidden());
+
+        MvcResult tokenResponse = mockMvc.perform(get("/api/v1/security/csrf"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.headerName").value("X-XSRF-TOKEN"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andReturn();
+        String token = com.jayway.jsonpath.JsonPath.read(tokenResponse.getResponse().getContentAsString(), "$.token");
+        Cookie cookie = tokenResponse.getResponse().getCookie("XSRF-TOKEN");
+
+        MvcResult sessionResponse = mockMvc.perform(post("/api/v1/dev/session")
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.authenticated").value(true))
+            .andExpect(jsonPath("$.userId").value(USER_ID.toString()))
+            .andReturn();
+
+        org.junit.jupiter.api.Assertions.assertNotNull(sessionResponse.getRequest().getSession(false));
+    }
+
+    private MockHttpSession establishAdminSession() throws Exception {
+        when(identityService.buildSession(USER_ID)).thenReturn(new SessionMeResponse(
+            USER_ID.toString(),
+            "Alex User",
+            "admin",
+            "active",
+            List.of("user", "admin"),
+            List.of("legacy:permission"),
+            List.of("CUSTOMER-1")
+        ));
+        return (MockHttpSession) startDevelopmentSession().getRequest().getSession(false);
+    }
+
+    private MvcResult startDevelopmentSession() throws Exception {
+        String body = """
+            {"userId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1"}
+            """;
+        MvcResult tokenResponse = mockMvc.perform(get("/api/v1/security/csrf"))
+            .andExpect(status().isOk())
+            .andReturn();
+        String token = com.jayway.jsonpath.JsonPath.read(tokenResponse.getResponse().getContentAsString(), "$.token");
+        Cookie cookie = tokenResponse.getResponse().getCookie("XSRF-TOKEN");
+
+        return mockMvc.perform(post("/api/v1/dev/session")
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isOk())
+            .andReturn();
+    }
+}
