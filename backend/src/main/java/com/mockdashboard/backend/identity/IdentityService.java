@@ -62,6 +62,26 @@ public class IdentityService {
             .toList();
     }
 
+    public List<AccessUser> listAccessUsers(UUID organizationId) {
+        if (organizationId == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "An organization scope is required.");
+        }
+
+        Map<UUID, UUID> managerByUser = loadManagerByUser(organizationId);
+        return identityRepository.findActiveUserProfiles(organizationId).stream()
+            .map(profile -> toUserSummary(profile, managerByUser.get(profile.id())))
+            .map(user -> new AccessUser(
+                user.userId().toString(),
+                user.displayName(),
+                user.email(),
+                user.managerUserId(),
+                user.role(),
+                user.permissions(),
+                user.status()
+            ))
+            .toList();
+    }
+
     public DbAppUser requireUserById(String userId) {
         UUID parsedUserId = parseUserId(userId);
 

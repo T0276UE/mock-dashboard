@@ -14,23 +14,25 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 
 @RestController
-@Profile("postgres")
+@Profile("postgres & development-auth & !production")
 public class DevSessionController {
 
     private final IdentityService identityService;
+    private final AuthenticatedMarketplaceUserService authenticatedUserService;
 
-    public DevSessionController(IdentityService identityService) {
+    public DevSessionController(
+        IdentityService identityService,
+        AuthenticatedMarketplaceUserService authenticatedUserService
+    ) {
         this.identityService = identityService;
+        this.authenticatedUserService = authenticatedUserService;
     }
 
     @GetMapping("/api/v1/dev/users")
@@ -50,7 +52,7 @@ public class DevSessionController {
         );
 
         Authentication authentication = new UsernamePasswordAuthenticationToken(
-            user.id().toString(),
+            MarketplaceUserPrincipal.development(user.id()),
             null,
             authorities
         );
@@ -59,6 +61,9 @@ public class DevSessionController {
         securityContext.setAuthentication(authentication);
         SecurityContextHolder.setContext(securityContext);
 
+        if (httpServletRequest.getSession(false) != null) {
+            httpServletRequest.changeSessionId();
+        }
         HttpSession session = httpServletRequest.getSession(true);
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, securityContext);
 
@@ -78,19 +83,8 @@ public class DevSessionController {
 
     @GetMapping("/api/v1/me/context")
     public MeContextResponse getMeContext() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-
-        if (authentication == null || !authentication.isAuthenticated() || authentication.getName() == null) {
-            throw new ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED, "No authenticated session.");
-        }
-
-        UUID userId;
-        try {
-            userId = UUID.fromString(authentication.getName());
-        } catch (IllegalArgumentException exception) {
-            throw new ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED, "Invalid authenticated principal.");
-        }
-
-        return identityService.buildUserContext(userId);
+        return identityService.buildUserContext(
+            authenticatedUserService.requireCurrentUser(SecurityContextHolder.getContext().getAuthentication()).userId()
+        );
     }
 }
