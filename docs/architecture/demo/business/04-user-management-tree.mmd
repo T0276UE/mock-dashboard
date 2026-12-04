@@ -1,0 +1,59 @@
+%%{init: {"flowchart": {"nodeSpacing": 42, "rankSpacing": 56}, "theme": "base"}}%%
+flowchart LR
+  org["Fictional organization<br/>Northstar Fleet Group"]
+
+  subgraph branch1["MANAGEMENT BRANCH A"]
+    adminA["Morgan — ADMIN<br/>role classification"]
+    managerA["Casey — USER<br/>role classification"]
+    operatorA["Jamie — USER<br/>role classification"]
+    peerA["Alex — USER<br/>role classification"]
+    adminA -->|"manages"| managerA
+    managerA -->|"manages"| operatorA
+    adminA -->|"manages"| peerA
+  end
+
+  subgraph branch2["MANAGEMENT BRANCH B"]
+    userB["Taylor — USER<br/>role classification"]
+    adminB["Drew — ADMIN<br/>role classification"]
+    operatorB["Sam — USER<br/>role classification"]
+    userB -->|"manages"| adminB
+    adminB -->|"manages"| operatorB
+  end
+
+  org --> adminA
+  org --> userB
+
+  subgraph context["SEPARATE ACCESS ATTRIBUTES — ILLUSTRATIVE"]
+    customerA["Casey: assigned Customer North"]
+    grantA["Casey: vehicles:read<br/>scope Customer North"]
+    noAccess["Jamie: no inherited customer<br/>assignment or action grant"]
+    assignedOnly["Alex: Customer South assigned<br/>no vehicles:read grant"]
+  end
+
+  managerA -. "explicit assignment" .-> customerA
+  managerA -. "individual action grant" .-> grantA
+  operatorA -. "no inheritance" .-> noAccess
+  peerA -. "assignment ≠ action permission" .-> assignedOnly
+
+  note["Management tree shows who manages whom.<br/>It does not grant actions or propagate customers."]
+  note -. "governance boundary" .-> branch1
+  note -. "governance boundary" .-> branch2
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class org navy;
+  class adminA,managerA,operatorA,peerA,userB,adminB,operatorB purple;
+  class customerA,grantA green;
+  class noAccess red;
+  class assignedOnly amber;
+  class note gray;
+
+  style branch1 fill:#F5F3FF,stroke:#806AC2,stroke-width:2px
+  style branch2 fill:#F5F3FF,stroke:#806AC2,stroke-width:2px
+  style context fill:#F8FAFC,stroke:#64748B,stroke-width:1.5px

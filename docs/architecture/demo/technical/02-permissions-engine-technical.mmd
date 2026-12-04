@@ -1,0 +1,123 @@
+%%{init: {"flowchart": {"nodeSpacing": 44, "rankSpacing": 56, "wrappingWidth": 230}, "theme": "base"}}%%
+flowchart LR
+  subgraph frontend["FRONTEND"]
+    direction LR
+    react["React Marketplace"]
+    context["UserContext<br/>legacy session permissions"]
+    nav["Client navigation<br/>and action visibility"]
+    rest["Protected REST request<br/>GET /api/v1/users"]
+    future["Future effective-permission<br/>consumption — not wired"]
+    context --> nav --> rest
+    future -.-> context
+  end
+
+  subgraph security["AUTHENTICATION AND URL ENFORCEMENT"]
+    direction LR
+    dev["DevSessionController<br/>development selector"]
+    principal["MarketplaceUserPrincipal<br/>typed internal UUID"]
+    chain["SecurityConfig<br/>SecurityFilterChain"]
+    session{"Authenticated session<br/>and route allowed?"}
+    authfail["Authentication failure<br/>401"]
+    routeblock["Other business routes<br/>URL-level deny"]
+    dev -. "creates development session" .-> principal
+    principal -. "session authentication" .-> chain
+    chain --> session
+    session -->|No session| authfail
+    session -->|Unintegrated route| routeblock
+  end
+
+  subgraph authorization["IMPLEMENTED GET /api/v1/users AUTHORIZATION"]
+    direction LR
+    controller["PostgresAccessController<br/>getUsers()"]
+    service["PermissionAuthorizationService<br/>explicit controller call"]
+    identityGate["AuthenticatedMarketplaceUserService<br/>requireCurrentUser(authentication)"]
+    identity["IdentityService<br/>active user + organization"]
+    policy["Required permission<br/>users:read @ organization"]
+    decision{"Exact effective grant<br/>for caller organization?"}
+    allowed["ALLOW"]
+    denied["DENY<br/>403"]
+    controller -->|"invoke authorization"| service
+    service --> identityGate --> identity --> policy
+    policy --> decision
+    decision -->|Yes| allowed
+    decision -->|No| denied
+  end
+
+  subgraph enforcement["AUTHORIZED BUSINESS QUERY"]
+    direction LR
+    visible["PermissionAuthorizationService.visibleUsers(caller)<br/>management-tree-visible IDs"]
+    hierarchy["UserHierarchyService.visibleUsers()<br/>current hierarchy"]
+    query["IdentityService.listAccessUsers(orgId, IDs, managerByUser)<br/>active users, organization-filtered"]
+    response["Authorized user-list response"]
+    visible --> hierarchy --> query --> response
+  end
+  subgraph resolver["DIRECT PERMISSION RESOLUTION"]
+    direction LR
+    resolverClass["PostgresEffectivePermissionsResolver<br/>hasPermission() / resolve(UUID userId)"]
+    repo["PermissionGrantRepository<br/>findDirectGrants(userId)"]
+    models["PermissionDefinition<br/>DirectPermissionGrant<br/>EffectivePermission<br/>EffectivePermissionSet"]
+    result["Exact permission + scope<br/>versioned effective set"]
+    resolverClass --> repo --> models --> result
+  end
+
+  subgraph postgres["POSTGRESQL — MIGRATION-DEFINED STRUCTURES"]
+    direction TB
+    identityData["Identity and organization<br/>organization · app_user · external_identity"]
+    rolesData["Role classification<br/>user_roles"]
+    customerData["Customer assignments<br/>customer_access"]
+    vinData["Local VIN records<br/>local_vin_access"]
+    hierarchyData["Management tree<br/>management_tree_head · management_tree_snapshot (JSONB)"]
+    catalogData["Permission definitions<br/>permission_definition"]
+    grantData["Direct permission grants<br/>user_permission_grant"]
+    stateAuditData["Permission state and audit<br/>user_permission_state · permission_audit_event"]
+  end
+
+  futureIdp["Stellantis identity provider<br/>future integration only"]
+  decisionFailure["Resolver/data failure<br/>503 sanitized"]
+  defaultDeny["Default-deny route block<br/>not permission-aware authorization"]
+  localMethod["Method security is local-profile only<br/>not the Postgres enforcement path"]
+
+  rest --> chain
+  futureIdp -. "not connected in current checkout" .-> chain
+  session -->|Allowed GET /api/v1/users| controller
+  service -->|"hasPermission(userId, code, scope, id)"| resolverClass
+  resolverClass -->|"IdentityService.requireUserById()"| identity
+  result -->|"exact scope match"| decision
+  allowed --> visible
+  hierarchy -. "current manager tree" .-> hierarchyData
+  query -. "organization-filtered query" .-> identityData
+  identity -. "active user + organization" .-> identityData
+  identity -. "legacy role projection" .-> rolesData
+  repo -. "grant rows" .-> grantData
+  repo -. "definition activity" .-> catalogData
+  repo -. "version read; writes append audit events" .-> stateAuditData
+  resolverClass -. "customer scope only: current assignment" .-> customerData
+  resolverClass -. "resolver exception" .-> decisionFailure
+  session -. "URL-layer boundary" .-> defaultDeny
+  chain -. "profile boundary" .-> localMethod
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class react,context,nav,rest,query,response blue;
+  class future,futureIdp,defaultDeny,localMethod gray;
+  class dev,principal,chain,session,policy amber;
+  class controller,service,identityGate,identity,resolverClass,repo,hierarchy navy;
+  class models,result,allowed green;
+  class decision amber;
+  class visible purple;
+  class denied,authfail,routeblock,decisionFailure red;
+  class identityData,rolesData,vinData,catalogData,grantData,stateAuditData gray;
+  class customerData,hierarchyData purple;
+
+  style frontend fill:#F8FAFC,stroke:#4777A8,stroke-width:2px
+  style security fill:#FFFBEB,stroke:#C58B2A,stroke-width:2px
+  style authorization fill:#EFF6FF,stroke:#173C65,stroke-width:2px
+  style enforcement fill:#EFF6FF,stroke:#4777A8,stroke-width:2px
+  style resolver fill:#F0FDF4,stroke:#388269,stroke-width:2px
+  style postgres fill:#F8FAFC,stroke:#64748B,stroke-width:2px

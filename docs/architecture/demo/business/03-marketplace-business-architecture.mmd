@@ -1,0 +1,52 @@
+%%{init: {"flowchart": {"nodeSpacing": 46, "rankSpacing": 64}, "theme": "base"}}%%
+flowchart LR
+  users["Business administrators<br/>and authorized users"]
+
+  subgraph marketplace["AIDA MARKETPLACE — MARKETPLACE-OWNED"]
+    experience["Unified Marketplace experience<br/>React application — implemented"]
+    governance["Identity, access<br/>and governance"]
+    customer["Customer access<br/>explicit assignments"]
+    vehicle["Vehicle experience<br/>local/demo data"]
+    products["Product discovery<br/>frontend experience"]
+    usermgmt["User management<br/>partial backend"]
+    lifecycle["Connected service lifecycle<br/>TARGET"]
+    visibility["Operational visibility<br/>TARGET"]
+    experience --> governance
+    experience --> customer
+    experience --> vehicle
+    experience --> products
+    experience --> usermgmt
+    customer -. "future service orchestration" .-> lifecycle
+    vehicle -. "future compatibility inputs" .-> lifecycle
+    products -. "future eligibility inputs" .-> lifecycle
+    lifecycle -. "future status and events" .-> visibility
+  end
+
+  subgraph enterprise["EXTERNAL ENTERPRISE SYSTEMS"]
+    ics["ICS<br/>service capabilities"]
+    vp["Vehicle Profile"]
+    data["Enterprise data services<br/>Databricks connectivity configured"]
+  end
+
+  users --> experience
+  data -. "configured data access; coverage varies" .-> customer
+  data -. "local VIN data integration" .-> vehicle
+  lifecycle -. "future compatibility / activation" .-> ics
+  lifecycle -. "future vehicle context" .-> vp
+  data -. "future synchronization" .-> visibility
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class experience,governance navy;
+  class users,customer,vehicle,products,usermgmt blue;
+  class lifecycle,visibility amber;
+  class ics,vp,data gray;
+
+  style marketplace fill:#EFF6FF,stroke:#173C65,stroke-width:2px
+  style enterprise fill:#F8FAFC,stroke:#64748B,stroke-width:2px

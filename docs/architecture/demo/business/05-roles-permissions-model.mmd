@@ -1,0 +1,58 @@
+%%{init: {"flowchart": {"nodeSpacing": 44, "rankSpacing": 60}, "theme": "base"}}%%
+flowchart LR
+  subgraph rolemodel["CURRENT ROLE-DERIVED SESSION MODEL"]
+    roleuser["USER or ADMIN<br/>PostgreSQL roles"]
+    sessionPerms["Legacy role permissions<br/>IdentityService session projection"]
+    ui["Frontend session and<br/>navigation visibility"]
+    roleuser --> sessionPerms --> ui
+  end
+
+  frontendOnly["Legacy sysadmin<br/>frontend classification only"]
+  frontendOnly -. "not persisted in PostgreSQL" .-> ui
+
+  subgraph directmodel["DIRECT-GRANT AUTHORIZATION MODEL"]
+    users["Two fictional users<br/>same role: USER"]
+    grants["Individual direct grants<br/>Illustrative only"]
+    catalog["Central catalog<br/>9 active definitions<br/>all direct assignment disabled"]
+    scopes["Supported code → scope<br/>global · self · organization · customer"]
+    assignment["Current customer assignment<br/>required for customer scope"]
+    effective["Effective permissions<br/>retain exact scope"]
+    authorize["Authorization evaluation<br/>exact permission + scope"]
+    users --> grants
+    grants --> effective
+    catalog --> effective
+    scopes --> effective
+    assignment --> effective
+    effective --> authorize
+  end
+
+  userA["Rae — USER<br/>vehicles:read @ Customer North"]
+  userB["Dev — USER<br/>products:read @ global"]
+  userA -. "hypothetical direct grants" .-> grants
+  userB -. "hypothetical direct grants" .-> grants
+
+  catalogDetails["global: dashboard:view, products:read<br/>self: profile:read, profile:update<br/>organization: customer-access:read, users:read<br/>customer: customers:read, vehicles:read, vehicles:upload"]
+  scopes -. "catalog mapping" .-> catalogDetails
+
+  constraint["ADMIN alone is not a bypass.<br/>No role expansion or manager inheritance."]
+  constraint -. "authorization boundary" .-> authorize
+  assignability["Normal grants are rejected today<br/>until assignment policy enables definitions"]
+  catalog -. "V8 default: direct_assignment_allowed = false;<br/>selected dev-only overrides are temporary" .-> assignability
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class roleuser,sessionPerms,ui,users,userA,userB blue;
+  class grants,catalog,scopes,assignment,effective green;
+  class authorize,assignability amber;
+  class frontendOnly gray;
+  class catalogDetails purple;
+  class constraint red;
+
+  style rolemodel fill:#EFF6FF,stroke:#4777A8,stroke-width:2px
+  style directmodel fill:#F0FDF4,stroke:#388269,stroke-width:2px

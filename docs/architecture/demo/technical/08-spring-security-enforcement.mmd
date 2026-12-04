@@ -1,0 +1,47 @@
+%%{init: {"flowchart": {"nodeSpacing": 40, "rankSpacing": 54}, "theme": "base"}}%%
+flowchart LR
+  request["Incoming REST request<br/>GET /api/v1/users"]
+  chain["SecurityConfig<br/>Postgres development-auth chain"]
+  route{"Authenticated session<br/>and URL matcher permits?"}
+  authFail["Authentication failure<br/>401"]
+  defaultDeny["Other unintegrated route<br/>URL-level deny"]
+  controller["PostgresAccessController.getUsers()"]
+  authService["PermissionAuthorizationService<br/>explicit controller invocation"]
+  actor["AuthenticatedMarketplaceUserService<br/>typed principal + active identity"]
+  identity["IdentityService.requireUserById()<br/>trusted user + organization"]
+  scope["Required permission<br/>users:read @ current organization"]
+  resolver["PostgresEffectivePermissionsResolver<br/>direct grants + exact scope"]
+  permitted{"Exact effective grant<br/>and policy checks pass?"}
+  forbidden["Authorization denial<br/>403"]
+  dataFailure["Authorization data failure<br/>sanitized 503"]
+  visibility["UserHierarchyService.visibleUsers()<br/>current hierarchy visibility"]
+  query["IdentityService.listAccessUsers(...)<br/>active org + visible user IDs"]
+  response["Authorized response"]
+  note["Default deny blocks routes;<br/>it is not permission-aware authorization"]
+  localMethod["Method security is local-profile only;<br/>not the Postgres enforcement path"]
+
+  request --> chain --> route
+  route -->|No authenticated session| authFail
+  route -->|Other unmatched business route| defaultDeny
+  route -->|GET /api/v1/users allowed| controller
+  controller --> authService --> actor --> identity --> scope --> resolver --> permitted
+  permitted -->|Yes| visibility --> query --> response
+  permitted -->|No grant or policy mismatch| forbidden
+  resolver -. "tested failure path" .-> dataFailure
+  chain -. "URL-layer boundary" .-> note
+  chain -. "profile boundary" .-> localMethod
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class chain,controller,authService,actor,identity,resolver navy;
+  class request,query,response blue;
+  class route,scope,permitted amber;
+  class visibility purple;
+  class authFail,defaultDeny,forbidden,dataFailure red;
+  class note,localMethod gray;

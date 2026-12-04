@@ -1,0 +1,82 @@
+%%{init: {"sequence": {"diagramMarginX": 24, "diagramMarginY": 18, "actorMargin": 42, "messageMargin": 28, "mirrorActors": false}, "theme": "base", "themeVariables": {"actorBkg": "#DBEAFE", "actorBorder": "#173C65", "actorTextColor": "#173C65", "actorLineColor": "#64748B", "signalColor": "#173C65", "signalTextColor": "#173C65", "labelBoxBkgColor": "#FFF3DD", "labelBoxBorderColor": "#C58B2A", "labelTextColor": "#173C65", "noteBkgColor": "#F1F5F9", "noteBorderColor": "#94A3B8", "noteTextColor": "#334155", "activationBkgColor": "#DCEEE7", "activationBorderColor": "#388269", "sequenceNumberColor": "#173C65"}}}%%
+sequenceDiagram
+  autonumber
+  participant React as React client
+  participant Security as Spring Security
+  participant Controller as PostgresAccessController
+  participant PermAuth as PermissionAuthorizationService
+  participant AuthUser as AuthenticatedMarketplaceUserService
+  participant Identity as IdentityService
+  participant Hierarchy as UserHierarchyService
+  participant Resolver as PostgresEffectivePermissionsResolver
+  participant Grants as PermissionGrantRepository
+  participant DB as PostgreSQL
+  participant Errors as GlobalExceptionHandler
+
+  React->>Security: GET /api/v1/users
+  alt Missing authenticated session
+    Security-->>React: 401 Unauthorized
+  else Authenticated development session
+    Security->>Controller: Permit matched route
+    Controller->>PermAuth: requireCurrentOrganizationPermission(authentication, "users:read")
+    PermAuth->>AuthUser: requireCurrentUser(authentication)
+    AuthUser->>Identity: requireUserById(principal.userId)
+    Identity->>DB: Read active user and organization
+    DB-->>Identity: User identity
+    Identity-->>AuthUser: Active user
+    AuthUser-->>PermAuth: Trusted actor and organization
+    PermAuth->>Resolver: hasPermission(userId, "users:read", "organization", orgId)
+    Resolver->>Identity: requireUserById(userId)
+    Identity->>DB: Re-read active user and organization
+    DB-->>Identity: User identity
+    Identity-->>Resolver: Current organization
+    Resolver->>Resolver: resolve(userId)
+    alt Resolver grant or state read fails
+      Resolver->>Grants: findDirectGrants(userId)
+      Grants->>DB: Read grants and permission definitions
+      DB--xGrants: DataAccessException
+      Grants-->>Resolver: DataAccessException
+      Resolver-->>PermAuth: Exception propagates
+      PermAuth-->>Controller: Exception propagates
+      Controller->>Errors: Handle data-access failure
+      Errors-->>React: 503 sanitized authorization-data error
+    else Resolver reads succeed
+      Resolver->>Grants: findDirectGrants(userId)
+      Grants->>DB: Read grants with definition status
+      DB-->>Grants: Direct grant projections
+      Grants-->>Resolver: Direct grants
+      opt Effective customer-scoped grants exist
+        Resolver->>Identity: getCustomerAccess(userId)
+        Identity->>DB: Read explicit customer assignments
+        DB-->>Identity: Current assignment IDs
+        Identity-->>Resolver: Current assignment set
+      end
+      Resolver->>Grants: findStateVersion(userId)
+      Grants->>DB: Read permission state version
+      DB-->>Grants: Version or no row
+      Grants-->>Resolver: Current version (0 if absent)
+      Resolver->>Resolver: Build effective set and compare exact permission scope
+      Resolver-->>PermAuth: hasPermission = true/false
+      alt Missing exact organization-scoped grant
+        PermAuth-->>Controller: ResponseStatusException(FORBIDDEN)
+        Controller->>Errors: Handle authorization denial
+        Errors-->>React: 403 Forbidden
+      else Matching grant
+        PermAuth-->>Controller: Authorized actor and organization
+        Controller->>PermAuth: visibleUsers(actor)
+        PermAuth->>Hierarchy: visibleUsers(actorId, orgId)
+        Hierarchy->>Identity: Load active status and current manager tree
+        Identity->>DB: Read organization users and versioned tree snapshot
+        DB-->>Identity: Statuses and current hierarchy
+        Identity-->>Hierarchy: Current tree data
+        Hierarchy-->>PermAuth: Actor/descendant IDs and manager map
+        PermAuth-->>Controller: Visible user IDs
+        Controller->>Identity: listAccessUsers(orgId, visibleIds, managerMap)
+        Identity->>DB: Query active users by organization and visible IDs
+        DB-->>Identity: Filtered user rows
+        Identity-->>Controller: AccessUser list
+        Controller-->>Security: Authorized response
+        Security-->>React: 200 user list
+      end
+    end
+  end

@@ -1,0 +1,74 @@
+%%{init: {"flowchart": {"nodeSpacing": 38, "rankSpacing": 52}, "theme": "base"}}%%
+flowchart LR
+  consumer["PermissionAuthorizationService<br/>current protected endpoint consumer"]
+  check["hasPermission(userId, code,<br/>scopeType, scopeId)"]
+  requestValid{"Request format<br/>and scope valid?"}
+  invalid["Return false<br/>without resolving"]
+  resolve["resolve(UUID userId)"]
+  userId{"userId present?"}
+  nullError["IllegalArgumentException<br/>from resolve(null)"]
+  active["IdentityService.requireUserById()<br/>active user + organization"]
+  grants["PermissionGrantRepository.findDirectGrants(userId)"]
+  lifecycle["Keep matching user/org grants<br/>with active definition,<br/>not revoked or expired"]
+  customer{"Effective customer grants<br/>to check?"}
+  assignments["IdentityService.getCustomerAccess(userId)<br/>current explicit assignments"]
+  scopes["Apply scope rules:<br/>global/self stored null; self=request user;<br/>org matches; customer currently assigned"]
+  build["Distinct + sorted permissions<br/>retain permission code and scope"]
+  version["findStateVersion(userId)<br/>0 if no state row"]
+  result["EffectivePermissionSet(userId,<br/>version, immutable permissions)"]
+  exact{"Exact permission and scope<br/>match in resolved set?"}
+  allow["ALLOW"]
+  deny["DENY"]
+  failure["Resolution error propagates<br/>not converted to empty permissions"]
+  roles["No role expansion,<br/>manager inheritance<br/>or ADMIN bypass"]
+  future["Future frontend contract<br/>not currently connected"]
+
+  subgraph persistence["POSTGRESQL DATA DEPENDENCIES"]
+    appUser["app_user"]
+    grantRows["user_permission_grant"]
+    catalog["permission_definition"]
+    state["user_permission_state"]
+    customerAccess["customer_access"]
+  end
+
+  consumer --> check --> requestValid
+  requestValid -->|No| invalid
+  requestValid -->|Yes| resolve --> userId
+  userId -->|No| nullError
+  userId -->|Yes| active --> grants --> lifecycle --> customer
+  customer -->|Yes| assignments --> scopes
+  customer -->|No| scopes
+  scopes --> build --> version --> result --> exact
+  exact -->|Yes| allow
+  exact -->|No| deny
+  allow --> consumer
+  deny --> consumer
+
+  active -. "active user + organization" .-> appUser
+  grants -. "direct grant rows" .-> grantRows
+  grants -. "definition existence + active flag" .-> catalog
+  version -. "version read" .-> state
+  assignments -. "only when customer grants exist" .-> customerAccess
+  roles -. "explicitly not derived" .-> result
+  result -. "future integration" .-> future
+  active -. "identity/data errors" .-> failure
+  grants -. "repository errors" .-> failure
+  assignments -. "customer-access read errors" .-> failure
+  version -. "state read errors" .-> failure
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class consumer,check,resolve,active,grants navy;
+  class requestValid,userId,customer,exact amber;
+  class assignments,scopes purple;
+  class lifecycle,build,version,result,allow green;
+  class invalid,nullError,deny,failure red;
+  class appUser,grantRows,catalog,state,customerAccess,roles,future gray;
+
+  style persistence fill:#F8FAFC,stroke:#64748B,stroke-width:2px

@@ -1,0 +1,115 @@
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#DBEAFE", "primaryTextColor": "#173C65", "primaryBorderColor": "#173C65", "lineColor": "#64748B", "secondaryColor": "#F1F5F9", "tertiaryColor": "#EDE9FE"}}}%%
+erDiagram
+  ORGANIZATION {
+    UUID id PK
+    TEXT name
+    TIMESTAMPTZ created_at
+  }
+  APP_USER {
+    UUID id PK
+    UUID organization_id FK
+    TEXT display_name
+    TEXT email
+    TEXT status
+    TIMESTAMPTZ created_at
+  }
+  EXTERNAL_IDENTITY {
+    TEXT issuer PK
+    TEXT subject PK
+    UUID user_id FK
+    TIMESTAMPTZ created_at
+  }
+  USER_ROLES {
+    UUID userid PK, FK
+    TEXT role
+  }
+  CUSTOMER_ACCESS {
+    UUID user_id PK, FK
+    TEXT customer_id PK
+    UUID granted_by FK
+    TIMESTAMPTZ granted_at
+  }
+  LOCAL_VIN_ACCESS {
+    TEXT vehicle_id PK
+    TEXT customer_id
+    JSONB pending_customer_id
+    TEXT vin
+    UUID uploader_user_id FK
+    TIMESTAMPTZ event_timestamp
+  }
+  MANAGEMENT_TREE_HEAD {
+    UUID tree_id PK
+    UUID organization_id FK, UK
+    BIGINT current_version
+    TIMESTAMPTZ updated_at
+  }
+  MANAGEMENT_TREE_SNAPSHOT {
+    UUID tree_id PK, FK
+    BIGINT version PK
+    JSONB structure
+    INTEGER schema_version
+    UUID created_by FK
+    TEXT reason
+    BIGINT restored_from_version
+    TIMESTAMPTZ created_at
+  }
+  PERMISSION_DEFINITION {
+    VARCHAR permission_code PK
+    VARCHAR resource_type
+    VARCHAR action
+    BOOLEAN is_active
+    BOOLEAN direct_assignment_allowed
+  }
+  USER_PERMISSION_STATE {
+    UUID user_id PK, FK
+    BIGINT version
+    UUID updated_by FK
+    TIMESTAMPTZ updated_at
+  }
+  USER_PERMISSION_GRANT {
+    BIGINT grant_id PK
+    UUID user_id FK
+    UUID organization_id
+    VARCHAR permission_code FK
+    VARCHAR scope_type
+    TEXT scope_id
+    UUID granted_by_user_id FK
+    UUID revoked_by_user_id FK
+    TIMESTAMPTZ granted_at
+    TIMESTAMPTZ expires_at
+    TIMESTAMPTZ revoked_at
+  }
+  PERMISSION_AUDIT_EVENT {
+    BIGINT event_id PK
+    UUID organization_id FK
+    BIGINT grant_id FK
+    UUID actor_user_id FK
+    UUID target_user_id FK
+    VARCHAR permission_code FK
+    VARCHAR operation
+    VARCHAR scope_type
+    TEXT scope_id
+    BIGINT state_version
+    TIMESTAMPTZ occurred_at
+  }
+
+  ORGANIZATION ||--o{ APP_USER : contains
+  ORGANIZATION ||--o| MANAGEMENT_TREE_HEAD : owns
+  MANAGEMENT_TREE_HEAD ||--o{ MANAGEMENT_TREE_SNAPSHOT : versions
+  APP_USER ||--o{ MANAGEMENT_TREE_SNAPSHOT : created_by
+  APP_USER ||--o{ EXTERNAL_IDENTITY : maps
+  APP_USER ||--o| USER_ROLES : classifies
+  APP_USER ||--o{ CUSTOMER_ACCESS : assigned
+  APP_USER o|--o{ CUSTOMER_ACCESS : granted_by
+  APP_USER o|--o{ LOCAL_VIN_ACCESS : uploaded_by
+  APP_USER ||--o| USER_PERMISSION_STATE : versions
+  APP_USER o|--o{ USER_PERMISSION_STATE : updated_by
+  APP_USER ||--o{ USER_PERMISSION_GRANT : target_user
+  APP_USER ||--o{ USER_PERMISSION_GRANT : granting_actor
+  APP_USER o|--o{ USER_PERMISSION_GRANT : revoking_actor
+  PERMISSION_DEFINITION ||--o{ USER_PERMISSION_GRANT : defines
+  ORGANIZATION ||--o{ PERMISSION_AUDIT_EVENT : scopes
+  APP_USER ||--o{ PERMISSION_AUDIT_EVENT : actor
+  APP_USER ||--o{ PERMISSION_AUDIT_EVENT : target
+  USER_PERMISSION_GRANT ||--o{ PERMISSION_AUDIT_EVENT : records
+  PERMISSION_DEFINITION ||--o{ PERMISSION_AUDIT_EVENT : identifies

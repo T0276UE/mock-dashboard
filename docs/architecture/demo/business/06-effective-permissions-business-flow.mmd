@@ -1,0 +1,50 @@
+%%{init: {"flowchart": {"nodeSpacing": 44, "rankSpacing": 60}, "theme": "base"}}%%
+flowchart LR
+  identify["1. Identify active<br/>Marketplace user"]
+  retrieve["2. Retrieve direct grants<br/>and permission definitions"]
+  validity["3. Check active definition,<br/>user/org, revocation and expiry"]
+  valid{"Grant valid<br/>right now?"}
+  exclude["4. Exclude revoked,<br/>expired, inactive or unknown"]
+  scope["5. Validate supported scope<br/>against current context"]
+  customerScope{"Customer-scoped<br/>permission?"}
+  assigned{"Currently assigned<br/>to that customer?"}
+  build["6. Build effective permissions<br/>with exact scope retained"]
+  consume["7. Provide resolved set<br/>to authorization consumers"]
+  request["Authorization separately asks:<br/>may this operation run<br/>on this requested resource?"]
+
+  identify --> retrieve --> validity --> valid
+  valid -->|No| exclude
+  valid -->|Yes| scope --> customerScope
+  customerScope -->|No| build
+  customerScope -->|Yes| assigned
+  assigned -->|No| exclude
+  assigned -->|Yes| build
+  build --> consume --> request
+
+  subgraph example["ILLUSTRATIVE ACCESS SNAPSHOT"]
+    good["Valid: dashboard:view<br/>global — included"]
+    revoked["Revoked: vehicles:upload<br/>Customer North — excluded"]
+    removed["Persisted vehicles:read grant<br/>Customer South assignment removed"]
+    ineffective["Ineffective now<br/>not automatically revoked"]
+    removed --> ineffective
+  end
+
+  validity -. "revoked grant check" .-> revoked
+  build -. "included result" .-> good
+  assigned -. "current assignment gate" .-> removed
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class identify,retrieve,validity,scope navy;
+  class valid,assigned amber;
+  class build,consume,good green;
+  class request blue;
+  class exclude,revoked,ineffective red;
+  class removed purple;
+  style example fill:#F8FAFC,stroke:#64748B,stroke-width:1.5px

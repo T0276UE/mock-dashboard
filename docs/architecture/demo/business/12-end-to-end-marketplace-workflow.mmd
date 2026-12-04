@@ -1,0 +1,59 @@
+%%{init: {"flowchart": {"nodeSpacing": 42, "rankSpacing": 58}, "theme": "base"}}%%
+flowchart LR
+  admin["Organization administrator"]
+  onboard["User onboarding<br/>future capability"]
+  setup["Manage existing roles/access<br/>legacy UI; backend updates incomplete"]
+  customers["Explicit customer assignments<br/>data + managed read exist;<br/>assignment writes denied"]
+  operator["Fleet operator"]
+  session["React UserContext<br/>legacy role-derived session"]
+  select["Select assigned customer<br/>UI data may be local/mock"]
+  access["Marketplace authorization<br/>per operation and resource scope"]
+  decision{"Access allowed?"}
+  denied["Operation denied<br/>or route default-denied"]
+  allowed["Authorized business request<br/>target broader integration"]
+  search["Vehicle search + filtering<br/>existing UI; service coverage incomplete"]
+  vin["VIN upload / staging<br/>UI + local data model;<br/>Postgres route denied"]
+  products["Product discovery<br/>existing UI; data may be local/mock"]
+  compatibility{"ICS compatibility<br/>decision — separate from access"}
+  activate["Activation / deactivation<br/>future capability"]
+  lifecycle["Operational and lifecycle visibility<br/>future capability"]
+  grants["Direct grants<br/>V8 default non-assignable;<br/>temporary dev overrides only"]
+  existing["Current protected reads:<br/>user list + managed customer-access view"]
+  ics["ICS<br/>future integration"]
+  vehicleProfile["Vehicle Profile<br/>future integration"]
+  data["Enterprise data services<br/>coverage varies"]
+
+  admin --> onboard --> setup --> customers
+  operator --> session --> select --> access --> decision
+  customers -. "customer assignment context;<br/>not an action permission" .-> select
+  grants -. "future permission consumer" .-> access
+  decision -->|No| denied
+  decision -->|Yes, target flow| allowed
+  allowed --> search
+  allowed --> vin
+  allowed --> products
+  search --> compatibility
+  vin --> compatibility
+  products --> compatibility
+  compatibility -->|Compatible, subject to policy| activate --> lifecycle
+  compatibility -->|Not compatible| lifecycle
+  existing -. "current integration boundary" .-> access
+  ics -. "compatibility + service lifecycle" .-> compatibility
+  vehicleProfile -. "vehicle context" .-> compatibility
+  data -. "configured data access" .-> customers
+  data -. "VIN data source" .-> vin
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class admin,operator,session,select,search,products blue;
+  class setup,customers,vin amber;
+  class access,allowed navy;
+  class decision,compatibility amber;
+  class denied red;
+  class onboard,grants,existing,data,ics,vehicleProfile,activate,lifecycle gray;

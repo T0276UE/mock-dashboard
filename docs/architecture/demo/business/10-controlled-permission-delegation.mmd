@@ -1,0 +1,55 @@
+%%{init: {"flowchart": {"nodeSpacing": 42, "rankSpacing": 58}, "theme": "base"}}%%
+flowchart LR
+  subgraph target["PROPOSED USER-FACING DELEGATION WORKFLOW"]
+    grantor["Granting user"]
+    request["Requested permission<br/>and scope"]
+    recipient["Recipient user"]
+    eligibility["Validate recipient<br/>and requested scope"]
+    management["Management relationship<br/>(only where policy applies)"]
+    authority["Check delegation authority<br/>separately from permission possession"]
+    decision{"Delegation policy<br/>approves request?"}
+    approved["Approved request"]
+    rejected["Rejected request<br/>no access change"]
+    grantor --> request --> recipient --> eligibility --> management --> authority --> decision
+    decision -->|Yes| approved
+    decision -->|No| rejected
+  end
+
+  boundary["Same-organization actor/recipient check exists<br/>but is not a delegation policy"]
+  distinct["Permission possession and management<br/>relationship do not by themselves<br/>authorize delegation"]
+  approved -. "proposed integration; no public admin API" .-> repository["Existing transactional grant/revoke persistence<br/>development provisioning utility only"]
+  repository --> grantGate{"Grant checks:<br/>active + assignable definition,<br/>scope, organization, version?"}
+  repository --> revokeGate{"Revoke checks:<br/>active grant, same organization,<br/>expected version?"}
+  grantGate -->|No| grantDenied["Grant rejected"]
+  grantGate -->|Yes| grantTx["Transactional grant<br/>advance state version"]
+  revokeGate -->|No| revokeDenied["Revoke rejected"]
+  revokeGate -->|Yes| revokeTx["Transactional soft revoke<br/>advance state version"]
+  grantTx --> audit["Append audit event<br/>retain grant lifecycle"]
+  revokeTx --> audit
+  audit --> records["Permission grant + state + audit records"]
+
+  boundary -. "repository boundary" .-> repository
+  management -. "policy context only" .-> distinct
+  distinct -. "must be established separately" .-> authority
+  catalog["V8 default: nine active, non-assignable definitions<br/>selected dev-only flags can be temporary"]
+  catalog -. "grant precondition" .-> grantGate
+  limitation["No cascading revocation policy<br/>or automatic manager inheritance"]
+  audit -. "revocation changes one grant" .-> limitation
+
+  classDef navy fill:#173C65,color:#FFFFFF,stroke:#173C65,stroke-width:2px;
+  classDef blue fill:#DBEAFE,color:#173C65,stroke:#4777A8,stroke-width:1.5px;
+  classDef green fill:#DCEEE7,color:#173C65,stroke:#388269,stroke-width:2px;
+  classDef amber fill:#FFF3DD,color:#173C65,stroke:#C58B2A,stroke-width:1.5px;
+  classDef purple fill:#EDE9FE,color:#35256F,stroke:#806AC2,stroke-width:1.5px;
+  classDef red fill:#FEE2E2,color:#7F1D1D,stroke:#C24141,stroke-width:2px;
+  classDef gray fill:#F1F5F9,color:#334155,stroke:#94A3B8,stroke-dasharray:4 3;
+
+  class grantor,request,approved blue;
+  class eligibility,authority,grantGate,revokeGate amber;
+  class management purple;
+  class decision amber;
+  class repository,grantTx,revokeTx,audit,records green;
+  class rejected,grantDenied,revokeDenied red;
+  class boundary,distinct,catalog,limitation gray;
+
+  style target fill:#EFF6FF,stroke:#173C65,stroke-width:2px
