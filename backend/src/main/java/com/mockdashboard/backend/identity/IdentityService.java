@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -162,6 +163,35 @@ public class IdentityService {
         UUID parsedUserId = parseUserId(userId);
         requireUserById(userId);
         return identityRepository.findCustomerIdsForUser(parsedUserId);
+    }
+
+    public boolean hasCustomerAssignment(UUID userId, String customerId) {
+        if (userId == null || customerId == null || customerId.isBlank()) {
+            return false;
+        }
+        return identityRepository.hasCustomerAssignment(userId, customerId.trim());
+    }
+
+    public Optional<Map<UUID, UUID>> findCurrentManagerByUser(UUID organizationId) {
+        Optional<ManagementTreeHead> head = identityRepository.findTreeHeadByOrganizationId(organizationId);
+        if (head.isEmpty()) {
+            return Optional.empty();
+        }
+        Optional<ManagementTreeSnapshot> snapshot = identityRepository.findTreeSnapshot(
+            head.get().treeId(),
+            head.get().currentVersion()
+        );
+        return snapshot.map(value ->
+            Collections.unmodifiableMap(new HashMap<>(parseManagerByUser(value.structureJson())))
+        );
+    }
+
+    public Set<UUID> findActiveUserIds(UUID organizationId) {
+        return identityRepository.findActiveUserIds(organizationId);
+    }
+
+    public Map<UUID, String> findUserStatuses(UUID organizationId) {
+        return identityRepository.findUserStatuses(organizationId);
     }
 
     public List<String> replaceCustomerAccess(String userId, List<String> customerIds, UUID actorUserId) {

@@ -2,6 +2,7 @@ package com.mockdashboard.backend.access;
 
 import com.mockdashboard.backend.authorization.EffectivePermissionsResolver;
 import com.mockdashboard.backend.authorization.PermissionAuthorizationService;
+import com.mockdashboard.backend.authorization.UserHierarchyService;
 import com.mockdashboard.backend.config.SecurityConfig;
 import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
 import com.mockdashboard.backend.identity.IdentityService;
@@ -22,7 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({
     SecurityConfig.class,
     AuthenticatedMarketplaceUserService.class,
-    PermissionAuthorizationService.class
+    PermissionAuthorizationService.class,
+    UserHierarchyService.class
 })
 @ActiveProfiles("postgres")
 class PostgresDevEndpointIsolationTest {

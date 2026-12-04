@@ -4,6 +4,7 @@ import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
 import com.mockdashboard.backend.identity.DbAppUser;
 import com.mockdashboard.backend.identity.IdentityService;
 import com.mockdashboard.backend.identity.MarketplaceUserPrincipal;
+import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -34,18 +35,25 @@ class PermissionAuthorizationServiceTest {
 
     private IdentityService identityService;
     private EffectivePermissionsResolver resolver;
+    private UserHierarchyService hierarchyService;
     private PermissionAuthorizationService authorizationService;
 
     @BeforeEach
     void setUp() {
         identityService = mock(IdentityService.class);
         resolver = mock(EffectivePermissionsResolver.class);
+        hierarchyService = mock(UserHierarchyService.class);
 
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("postgres", "development-auth");
         AuthenticatedMarketplaceUserService authenticatedUserService =
             new AuthenticatedMarketplaceUserService(identityService, environment);
-        authorizationService = new PermissionAuthorizationService(authenticatedUserService, resolver);
+        authorizationService = new PermissionAuthorizationService(
+            authenticatedUserService,
+            resolver,
+            identityService,
+            hierarchyService
+        );
 
         when(identityService.requireUserById(USER_ID.toString())).thenReturn(new DbAppUser(
             USER_ID,
@@ -91,7 +99,7 @@ class PermissionAuthorizationServiceTest {
             "organization",
             OTHER_ORGANIZATION_ID.toString()
         ));
-        verify(resolver).hasPermission(USER_ID, "users:read", "organization", OTHER_ORGANIZATION_ID.toString());
+        verify(resolver, never()).hasPermission(USER_ID, "users:read", "organization", OTHER_ORGANIZATION_ID.toString());
     }
 
     @Test
@@ -103,6 +111,148 @@ class PermissionAuthorizationServiceTest {
             "not-a-uuid"
         ));
         verify(resolver, never()).hasPermission(USER_ID, "users:read", "organization", "not-a-uuid");
+    }
+
+    @Test
+    void scopePolicyRejectsUnapprovedPermissionScopeCombinations() {
+        assertFalse(authorizationService.hasPermission(
+            authentication(USER_ID, false),
+            "users:read",
+            "customer",
+            "CUSTOMER-1"
+        ));
+        assertFalse(authorizationService.hasPermission(
+            authentication(USER_ID, false),
+            "products:read",
+            "organization",
+            ORGANIZATION_ID.toString()
+        ));
+        verify(resolver, never()).hasPermission(USER_ID, "users:read", "customer", "CUSTOMER-1");
+    }
+
+    @Test
+    void customerAccessRequiresBothCurrentAssignmentAndEffectiveActionPermission() {
+        when(identityService.hasCustomerAssignment(USER_ID, "CUSTOMER-1")).thenReturn(true);
+        when(resolver.hasPermission(USER_ID, "vehicles:read", "customer", "CUSTOMER-1")).thenReturn(true);
+
+        assertTrue(authorizationService.hasCustomerPermission(
+            authentication(USER_ID, false),
+            "vehicles:read",
+            "CUSTOMER-1"
+        ));
+
+        when(identityService.hasCustomerAssignment(USER_ID, "CUSTOMER-2")).thenReturn(false);
+        assertFalse(authorizationService.hasCustomerPermission(
+            authentication(USER_ID, false),
+            "vehicles:read",
+            "CUSTOMER-2"
+        ));
+        verify(resolver, never()).hasPermission(USER_ID, "vehicles:read", "customer", "CUSTOMER-2");
+    }
+
+    @Test
+    void customerAssignmentAloneDoesNotProvideActionPermission() {
+        when(identityService.hasCustomerAssignment(USER_ID, "CUSTOMER-1")).thenReturn(true);
+        when(resolver.hasPermission(USER_ID, "customers:read", "customer", "CUSTOMER-1")).thenReturn(false);
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireCustomerPermission(
+                authentication(USER_ID, false),
+                "customers:read",
+                "CUSTOMER-1"
+            )
+        ).getStatusCode());
+    }
+
+    @Test
+    void managedTargetRequiresActiveSameOrganizationDescendantAndSeparatePermission() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId,
+            ORGANIZATION_ID,
+            "Target",
+            null,
+            "ACTIVE"
+        ));
+        when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(ManagementRelationship.TRANSITIVE_DESCENDANT);
+        when(resolver.hasPermission(USER_ID, "customer-access:read", "organization", ORGANIZATION_ID.toString()))
+            .thenReturn(true);
+
+        DbAppUser target = authorizationService.requireManagedTargetPermission(
+            authentication(USER_ID, false),
+            "customer-access:read",
+            targetId
+        );
+
+        assertEquals(targetId, target.id());
+    }
+
+    @Test
+    void visibilityCanEnforceDirectOrTransitiveRelationshipBoundaries() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId,
+            ORGANIZATION_ID,
+            "Target",
+            null,
+            "ACTIVE"
+        ));
+        when(hierarchyService.relationship(USER_ID, targetId))
+            .thenReturn(ManagementRelationship.TRANSITIVE_DESCENDANT);
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireDirectReportTarget(authentication(USER_ID, false), targetId)
+        ).getStatusCode());
+        assertEquals(targetId, authorizationService.requireVisibleTarget(
+            authentication(USER_ID, false), targetId, true
+        ).id());
+    }
+
+    @Test
+    void globalPermissionCannotAuthorizeManagedUserResources() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId,
+            ORGANIZATION_ID,
+            "Target",
+            null,
+            "ACTIVE"
+        ));
+        when(hierarchyService.relationship(USER_ID, targetId))
+            .thenReturn(ManagementRelationship.DIRECT_REPORT);
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireManagedTargetPermission(
+                authentication(USER_ID, false),
+                "dashboard:view",
+                targetId
+            )
+        ).getStatusCode());
+        org.mockito.Mockito.verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void usersReadCannotAuthorizeManagedUserMutationAndCrossOrganizationTargetIsDenied() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId,
+            OTHER_ORGANIZATION_ID,
+            "Target",
+            null,
+            "ACTIVE"
+        ));
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireManagedTargetPermission(
+                authentication(USER_ID, false),
+                "users:read",
+                targetId
+            )
+        ).getStatusCode());
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireSameOrganizationTarget(authentication(USER_ID, false), targetId)
+        ).getStatusCode());
     }
 
     @Test
@@ -171,7 +321,7 @@ class PermissionAuthorizationServiceTest {
         AuthenticatedMarketplaceUserService productionUserService =
             new AuthenticatedMarketplaceUserService(identityService, productionEnvironment);
         PermissionAuthorizationService productionAuthorization =
-            new PermissionAuthorizationService(productionUserService, resolver);
+            new PermissionAuthorizationService(productionUserService, resolver, identityService, hierarchyService);
 
         assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class, () ->
             productionAuthorization.hasPermission(

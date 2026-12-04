@@ -2,6 +2,8 @@ package com.mockdashboard.backend.authorization;
 
 import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUser;
 import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
+import com.mockdashboard.backend.identity.DbAppUser;
+import com.mockdashboard.backend.identity.IdentityService;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -9,25 +11,39 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
+import java.util.Map;
 
 @Service
 @Profile("postgres")
 public class PermissionAuthorizationService {
 
-    private static final String GLOBAL_SCOPE = "global";
-    private static final String SELF_SCOPE = "self";
-    private static final String ORGANIZATION_SCOPE = "organization";
-    private static final String CUSTOMER_SCOPE = "customer";
+    private static final Map<String, String> DEVELOPMENT_SCOPE_POLICIES = Map.of(
+        "users:read", "organization",
+        "customer-access:read", "organization",
+        "customers:read", "customer",
+        "vehicles:read", "customer",
+        "vehicles:upload", "customer",
+        "dashboard:view", "global",
+        "profile:read", "self",
+        "profile:update", "self",
+        "products:read", "global"
+    );
 
     private final AuthenticatedMarketplaceUserService authenticatedUserService;
     private final EffectivePermissionsResolver permissionsResolver;
+    private final IdentityService identityService;
+    private final UserHierarchyService userHierarchyService;
 
     public PermissionAuthorizationService(
         AuthenticatedMarketplaceUserService authenticatedUserService,
-        EffectivePermissionsResolver permissionsResolver
+        EffectivePermissionsResolver permissionsResolver,
+        IdentityService identityService,
+        UserHierarchyService userHierarchyService
     ) {
         this.authenticatedUserService = authenticatedUserService;
         this.permissionsResolver = permissionsResolver;
+        this.identityService = identityService;
+        this.userHierarchyService = userHierarchyService;
     }
 
     public boolean hasPermission(
@@ -62,10 +78,11 @@ public class PermissionAuthorizationService {
         String permissionCode,
         UUID organizationId
     ) {
-        if (organizationId == null) {
+        AuthenticatedMarketplaceUser user = authenticatedUserService.requireCurrentUser(authentication);
+        if (organizationId == null || !organizationId.equals(user.organizationId())) {
             throw forbidden();
         }
-        return requirePermission(authentication, permissionCode, ORGANIZATION_SCOPE, organizationId.toString());
+        return requirePermission(user, permissionCode, organizationId.toString());
     }
 
     public AuthenticatedMarketplaceUser requireCurrentOrganizationPermission(
@@ -79,9 +96,112 @@ public class PermissionAuthorizationService {
         return requirePermission(
             user,
             permissionCode,
-            ORGANIZATION_SCOPE,
             user.organizationId().toString()
         );
+    }
+
+    public AuthenticatedMarketplaceUser requireSelfPermission(
+        Authentication authentication,
+        String permissionCode,
+        UUID targetUserId
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        if (targetUserId == null || !actor.userId().equals(targetUserId)) {
+            throw forbidden();
+        }
+        return requirePermission(actor, permissionCode, targetUserId.toString());
+    }
+
+    public DbAppUser requireSameOrganizationTarget(Authentication authentication, UUID targetUserId) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        if (targetUserId == null) {
+            throw forbidden();
+        }
+        DbAppUser target = identityService.requireUserById(targetUserId.toString());
+        if (!actor.organizationId().equals(target.organizationId())) {
+            throw forbidden();
+        }
+        return target;
+    }
+
+    public DbAppUser requireManagedTarget(Authentication authentication, UUID targetUserId) {
+        return requireVisibleTarget(authentication, targetUserId, true);
+    }
+
+    public DbAppUser requireDirectReportTarget(Authentication authentication, UUID targetUserId) {
+        return requireVisibleTarget(authentication, targetUserId, false);
+    }
+
+    public DbAppUser requireVisibleTarget(
+        Authentication authentication,
+        UUID targetUserId,
+        boolean includeTransitiveDescendants
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        DbAppUser target = requireSameOrganizationTarget(authentication, targetUserId);
+        ManagementRelationship relationship = userHierarchyService.relationship(actor.userId(), target.id());
+        if (relationship != ManagementRelationship.DIRECT_REPORT
+            && (!includeTransitiveDescendants || relationship != ManagementRelationship.TRANSITIVE_DESCENDANT)) {
+            throw forbidden();
+        }
+        return target;
+    }
+
+    public DbAppUser requireManagedTargetPermission(
+        Authentication authentication,
+        String permissionCode,
+        UUID targetUserId
+    ) {
+        if ("users:read".equals(permissionCode)) {
+            throw forbidden();
+        }
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        DbAppUser target = requireManagedTarget(authentication, targetUserId);
+        String scopeType = DEVELOPMENT_SCOPE_POLICIES.get(permissionCode);
+        if (!"organization".equals(scopeType)) {
+            throw forbidden();
+        }
+        requirePermission(actor, permissionCode, scopeType, actor.organizationId().toString());
+        return target;
+    }
+
+    public AuthenticatedMarketplaceUser requireCustomerPermission(
+        Authentication authentication,
+        String permissionCode,
+        String customerId
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        if (!"customer".equals(DEVELOPMENT_SCOPE_POLICIES.get(permissionCode))
+            || customerId == null
+            || customerId.isBlank()
+            || !identityService.hasCustomerAssignment(actor.userId(), customerId)) {
+            throw forbidden();
+        }
+        return requirePermission(actor, permissionCode, customerId.trim());
+    }
+
+    public boolean hasCustomerPermission(
+        Authentication authentication,
+        String permissionCode,
+        String customerId
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        if (!"customer".equals(DEVELOPMENT_SCOPE_POLICIES.get(permissionCode))
+            || customerId == null
+            || customerId.isBlank()
+            || !identityService.hasCustomerAssignment(actor.userId(), customerId)) {
+            return false;
+        }
+        return hasPermission(actor, permissionCode, customerId.trim());
+    }
+
+    private AuthenticatedMarketplaceUser requirePermission(
+        AuthenticatedMarketplaceUser user,
+        String permissionCode,
+        String scopeId
+    ) {
+        String scopeType = DEVELOPMENT_SCOPE_POLICIES.get(permissionCode);
+        return requirePermission(user, permissionCode, scopeType, scopeId);
     }
 
     private AuthenticatedMarketplaceUser requirePermission(
@@ -97,21 +217,33 @@ public class PermissionAuthorizationService {
         return user;
     }
 
+    private boolean hasPermission(
+        AuthenticatedMarketplaceUser user,
+        String permissionCode,
+        String scopeId
+    ) {
+        String scopeType = DEVELOPMENT_SCOPE_POLICIES.get(permissionCode);
+        return isValidRequest(user, permissionCode, scopeType, scopeId)
+            && permissionsResolver.hasPermission(user.userId(), permissionCode, scopeType, scopeId);
+    }
+
     private boolean isValidRequest(
         AuthenticatedMarketplaceUser user,
         String permissionCode,
         String scopeType,
         String scopeId
     ) {
-        if (permissionCode == null || permissionCode.isBlank() || scopeType == null) {
+        if (permissionCode == null || permissionCode.isBlank() || scopeType == null
+            || !scopeType.equals(DEVELOPMENT_SCOPE_POLICIES.get(permissionCode))) {
             return false;
         }
 
         return switch (scopeType) {
-            case GLOBAL_SCOPE -> scopeId == null;
-            case SELF_SCOPE -> user.userId().toString().equals(scopeId);
-            case ORGANIZATION_SCOPE -> isUuid(scopeId);
-            case CUSTOMER_SCOPE -> scopeId != null && !scopeId.isBlank();
+            case "global" -> scopeId == null;
+            case "self" -> user.userId().toString().equals(scopeId);
+            case "organization" -> isUuid(scopeId)
+                && user.organizationId().toString().equals(scopeId);
+            case "customer" -> scopeId != null && !scopeId.isBlank();
             default -> false;
         };
     }

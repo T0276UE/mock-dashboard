@@ -12,6 +12,8 @@ dist
 dist-ssr
 *.local
 backend/target/
+backend/.development-provisioning/
+**/.development-provisioning/
 
 # Editor directories and files
 .vscode/*

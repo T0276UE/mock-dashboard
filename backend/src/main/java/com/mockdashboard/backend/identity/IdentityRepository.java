@@ -2,6 +2,7 @@ package com.mockdashboard.backend.identity;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -10,6 +11,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -52,6 +56,28 @@ public class IdentityRepository {
         String sql = buildUserProfileSql()
             + " where au.status = 'ACTIVE' and au.organization_id = ? order by au.display_name asc, au.id asc";
         return jdbcTemplate.query(sql, this::mapUserProfile, organizationId);
+    }
+
+    public Set<UUID> findActiveUserIds(UUID organizationId) {
+        return Set.copyOf(jdbcTemplate.queryForList(
+            "select id from app_user where status = 'ACTIVE' and organization_id = ?",
+            UUID.class,
+            organizationId
+        ));
+    }
+
+    public Map<UUID, String> findUserStatuses(UUID organizationId) {
+        Map<UUID, String> statuses = new HashMap<>();
+        jdbcTemplate.query("""
+            select id, status
+            from app_user
+            where organization_id = ?
+            """,
+            (RowCallbackHandler) rs ->
+                statuses.put(rs.getObject("id", UUID.class), rs.getString("status")),
+            organizationId
+        );
+        return Map.copyOf(statuses);
     }
 
     public Optional<DbUserProfile> findUserProfileById(UUID userId) {
@@ -102,6 +128,17 @@ public class IdentityRepository {
             String.class,
             userId
         );
+    }
+
+    public boolean hasCustomerAssignment(UUID userId, String customerId) {
+        Boolean assigned = jdbcTemplate.queryForObject("""
+            select exists (
+                select 1
+                from customer_access
+                where user_id = ? and customer_id = ?
+            )
+            """, Boolean.class, userId, customerId);
+        return Boolean.TRUE.equals(assigned);
     }
 
     @Transactional
