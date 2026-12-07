@@ -5,8 +5,10 @@ import com.mockdashboard.backend.authorization.model.PermissionDefinition;
 import com.mockdashboard.backend.identity.IdentityService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.mock.env.MockEnvironment;
 import tools.jackson.databind.ObjectMapper;
@@ -24,9 +26,11 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -43,14 +47,23 @@ class DevelopmentPermissionProvisioningServiceTest {
     private DataSource dataSource;
     private JdbcTemplate jdbcTemplate;
     private PermissionGrantRepository grantRepository;
+    private EffectivePermissionsResolver permissionsResolver;
+    private IdentityService identityService;
+    private UserHierarchyService hierarchyService;
     private DevelopmentPermissionProvisioningService service;
     private MockEnvironment environment;
+
+    @TempDir
+    private Path tempDirectory;
 
     @BeforeEach
     void setUp() throws Exception {
         dataSource = mock(DataSource.class);
         jdbcTemplate = mock(JdbcTemplate.class);
         grantRepository = mock(PermissionGrantRepository.class);
+        permissionsResolver = mock(EffectivePermissionsResolver.class);
+        identityService = mock(IdentityService.class);
+        hierarchyService = mock(UserHierarchyService.class);
         environment = new MockEnvironment()
             .withProperty("authorization.development-provisioning.enabled", "true")
             .withProperty("spring.main.web-application-type", "none")
@@ -73,9 +86,9 @@ class DevelopmentPermissionProvisioningServiceTest {
             dataSource,
             jdbcTemplate,
             grantRepository,
-            mock(EffectivePermissionsResolver.class),
-            mock(IdentityService.class),
-            mock(UserHierarchyService.class),
+            permissionsResolver,
+            identityService,
+            hierarchyService,
             new ObjectMapper(),
             environment,
             mock(ApplicationContext.class)
@@ -113,6 +126,107 @@ class DevelopmentPermissionProvisioningServiceTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("non-web");
         verify(jdbcTemplate, never()).query(anyString(), any(RowMapper.class));
+    }
+
+    @Test
+    void userVisibilityProvisioningCreatesOnlyTwoOrganizationScopedGrants() {
+        UUID subordinateId = UUID.fromString("cccccccc-cccc-cccc-cccc-ccccccccccc3");
+        environment.setProperty("authorization.development-provisioning.snapshot-directory", tempDirectory.toString());
+        when(identityService.requireUserById(USER_ID.toString())).thenReturn(activeUser(USER_ID, "Manager"));
+        when(identityService.requireUserById(subordinateId.toString()))
+            .thenReturn(activeUser(subordinateId, "Subordinate"));
+        when(identityService.requireUserById(ADMIN_ID.toString()))
+            .thenReturn(activeUser(ADMIN_ID, "Administrator"));
+        when(hierarchyService.relationship(USER_ID, subordinateId))
+            .thenReturn(ManagementRelationship.TRANSITIVE_DESCENDANT);
+        when(jdbcTemplate.query(
+            contains("select lower(coalesce(role"),
+            any(ResultSetExtractor.class),
+            any(UUID.class)
+        )).thenAnswer(invocation -> {
+            UUID userId = invocation.getArgument(2);
+            return ADMIN_ID.equals(userId) ? "admin" : "user";
+        });
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+            .thenAnswer(invocation -> {
+                String sql = invocation.getArgument(0);
+                if (sql.contains("select permission_code, resource_type")) {
+                    return List.of(
+                        new PermissionDefinition("users:read", "user", "read", "Users", true, false),
+                        new PermissionDefinition(
+                            "customer-access:read", "user", "read", "Customer access", true, false
+                        )
+                    );
+                }
+                if (sql.contains("select direct_assignment_allowed, xmin")) {
+                    return List.of(new DevelopmentPermissionProvisioningService.CatalogFlag(true, "tx-42"));
+                }
+                return List.of();
+            });
+        when(jdbcTemplate.queryForObject(contains("select count(*)"), eq(Long.class), any(Object[].class)))
+            .thenReturn(0L);
+        when(jdbcTemplate.queryForObject(contains("select event_id"), eq(Long.class), any(Object[].class)))
+            .thenReturn(301L, 302L);
+        when(jdbcTemplate.update(contains("update permission_definition"), eq(true), anyString(), eq(true)))
+            .thenReturn(1);
+        when(grantRepository.findDirectGrants(any(UUID.class))).thenReturn(List.of());
+        when(grantRepository.findStateVersion(any(UUID.class))).thenReturn(1L);
+        when(grantRepository.grant(
+            any(UUID.class),
+            anyString(),
+            anyString(),
+            anyString(),
+            any(UUID.class),
+            isNull(),
+            anyLong(),
+            anyString()
+        )).thenAnswer(invocation ->
+            "users:read".equals(invocation.getArgument(1)) ? 201L : 202L
+        );
+        when(permissionsResolver.hasPermission(any(UUID.class), anyString(), anyString(), anyString()))
+            .thenAnswer(invocation -> USER_ID.equals(invocation.getArgument(0)));
+
+        Path snapshotPath = tempDirectory.resolve("phase2c-test-snapshot.json");
+        DevelopmentProvisioningSnapshot snapshot = service.provisionUserVisibility(
+            HOST, USER_ID, subordinateId, ADMIN_ID, snapshotPath
+        );
+
+        assertThat(snapshot.provisionedGrants()).extracting(DevelopmentProvisionedGrant::permissionCode)
+            .containsExactlyInAnyOrder("users:read", "customer-access:read");
+        assertThat(snapshot.provisionedGrants()).extracting(DevelopmentProvisionedGrant::auditEventId)
+            .containsExactlyInAnyOrder(301L, 302L);
+        assertThat(snapshot.provisionedGrants())
+            .allSatisfy(grant -> {
+                assertThat(grant.scopeType()).isEqualTo("organization");
+                assertThat(grant.scopeId()).isEqualTo(ORGANIZATION_ID.toString());
+            });
+        assertThat(snapshot.customerId()).isNull();
+        verify(identityService, never()).hasCustomerAssignment(any(UUID.class), anyString());
+        verify(permissionsResolver, never())
+            .hasPermission(any(UUID.class), eq("vehicles:read"), anyString(), anyString());
+
+        when(grantRepository.findDirectGrants(USER_ID)).thenReturn(List.of(
+            directGrant(201L, "users:read", "organization", ORGANIZATION_ID.toString()),
+            directGrant(202L, "customer-access:read", "organization", ORGANIZATION_ID.toString())
+        ));
+        when(jdbcTemplate.queryForObject(contains("select exists"), eq(Boolean.class), any(Object[].class)))
+            .thenReturn(true);
+        when(jdbcTemplate.queryForList(contains("from user_permission_grant"), eq(Long.class), any(Object[].class)))
+            .thenReturn(List.of());
+        when(jdbcTemplate.update(contains("update permission_definition"), eq(false), anyString(), eq(false)))
+            .thenReturn(1);
+
+        DevelopmentPermissionProvisioningService.CleanupResult cleanup = service.cleanup(HOST, snapshot);
+
+        assertThat(cleanup.grantsRevoked()).isEqualTo(2);
+        assertThat(cleanup.catalogFlagsRestored()).isEqualTo(2);
+        verify(grantRepository, times(2)).revoke(
+            eq(USER_ID),
+            org.mockito.ArgumentMatchers.anyLong(),
+            eq(ADMIN_ID),
+            eq(1L),
+            anyString()
+        );
     }
 
     @Test
@@ -224,6 +338,12 @@ class DevelopmentPermissionProvisioningServiceTest {
             null,
             true,
             true
+        );
+    }
+
+    private com.mockdashboard.backend.identity.DbAppUser activeUser(UUID userId, String name) {
+        return new com.mockdashboard.backend.identity.DbAppUser(
+            userId, ORGANIZATION_ID, name, null, "ACTIVE"
         );
     }
 }

@@ -26,6 +26,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.eq;
@@ -65,6 +67,9 @@ class PostgresUserListAuthorizationIntegrationTest {
     @MockitoBean
     private EffectivePermissionsResolver permissionsResolver;
 
+    @MockitoBean
+    private UserHierarchyService hierarchyService;
+
     @BeforeEach
     void setUp() {
         SecurityContextHolder.clearContext();
@@ -84,11 +89,15 @@ class PostgresUserListAuthorizationIntegrationTest {
             List.of("legacy:permission"),
             List.of("CUSTOMER-1")
         ));
+        when(hierarchyService.visibleUsers(USER_ID, ORGANIZATION_ID))
+            .thenReturn(new UserHierarchyService.VisibleUsers(Set.of(USER_ID), Map.of()));
     }
 
     @Test
     void missingAuthenticationGets401() throws Exception {
         mockMvc.perform(get("/api/v1/users"))
+            .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/users/{userId}/customers", USER_ID))
             .andExpect(status().isUnauthorized());
 
         verify(permissionsResolver, never()).hasPermission(
@@ -103,7 +112,7 @@ class PostgresUserListAuthorizationIntegrationTest {
     void matchingOrganizationGrantReturnsOnlyOrganizationScopedRowsAndIgnoresActorHeader() throws Exception {
         when(permissionsResolver.hasPermission(USER_ID, "users:read", "organization", ORGANIZATION_ID.toString()))
             .thenReturn(true);
-        when(identityService.listAccessUsers(ORGANIZATION_ID)).thenReturn(List.of(
+        when(identityService.listAccessUsers(ORGANIZATION_ID, Set.of(USER_ID), Map.of())).thenReturn(List.of(
             new AccessUser(USER_ID.toString(), "Alex User", "alex@example.test", null, "admin", List.of(), "active")
         ));
         MockHttpSession session = establishAdminSession();
@@ -121,7 +130,7 @@ class PostgresUserListAuthorizationIntegrationTest {
             "organization",
             ORGANIZATION_ID.toString()
         );
-        verify(identityService).listAccessUsers(ORGANIZATION_ID);
+        verify(identityService).listAccessUsers(ORGANIZATION_ID, Set.of(USER_ID), Map.of());
     }
 
     @Test
@@ -133,7 +142,101 @@ class PostgresUserListAuthorizationIntegrationTest {
         mockMvc.perform(get("/api/v1/users").session(session))
             .andExpect(status().isForbidden());
 
-        verify(identityService, never()).listAccessUsers(ORGANIZATION_ID);
+        verify(identityService, never()).listAccessUsers(
+            eq(ORGANIZATION_ID),
+            org.mockito.ArgumentMatchers.anySet(),
+            org.mockito.ArgumentMatchers.anyMap()
+        );
+    }
+
+    @Test
+    void hierarchyVisibilityFiltersReturnedUserIds() throws Exception {
+        UUID directReport = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        UUID descendant = UUID.fromString("cccccccc-cccc-cccc-cccc-ccccccccccc3");
+        UUID unrelated = UUID.fromString("dddddddd-dddd-dddd-dddd-ddddddddddd4");
+        Set<UUID> visibleIds = Set.of(USER_ID, directReport, descendant);
+        Map<UUID, UUID> managers = Map.of(directReport, USER_ID, descendant, directReport);
+        when(permissionsResolver.hasPermission(USER_ID, "users:read", "organization", ORGANIZATION_ID.toString()))
+            .thenReturn(true);
+        when(hierarchyService.visibleUsers(USER_ID, ORGANIZATION_ID))
+            .thenReturn(new UserHierarchyService.VisibleUsers(visibleIds, managers));
+        when(identityService.listAccessUsers(ORGANIZATION_ID, visibleIds, managers)).thenReturn(List.of(
+            new AccessUser(USER_ID.toString(), "Alex", null, null, "user", List.of(), "active"),
+            new AccessUser(directReport.toString(), "Direct", null, USER_ID.toString(), "user", List.of(), "active"),
+            new AccessUser(descendant.toString(), "Descendant", null, directReport.toString(), "user", List.of(), "active")
+        ));
+
+        mockMvc.perform(get("/api/v1/users").session(establishAdminSession()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].userId").value(USER_ID.toString()))
+            .andExpect(jsonPath("$[1].userId").value(directReport.toString()))
+            .andExpect(jsonPath("$[2].userId").value(descendant.toString()))
+            .andExpect(jsonPath("$[3]").doesNotExist());
+
+        verify(identityService).listAccessUsers(ORGANIZATION_ID, visibleIds, managers);
+        org.junit.jupiter.api.Assertions.assertFalse(visibleIds.contains(unrelated));
+    }
+
+    @Test
+    void authorizedCustomerAccessReturnsOnlyCurrentAssignmentIntersection() throws Exception {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(permissionsResolver.hasPermission(
+            USER_ID, "customer-access:read", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId, ORGANIZATION_ID, "Direct report", "direct@example.test", "ACTIVE"
+        ));
+        when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(
+            com.mockdashboard.backend.authorization.ManagementRelationship.DIRECT_REPORT
+        );
+        when(identityService.intersectCustomerAssignments(USER_ID, targetId))
+            .thenReturn(List.of("CUSTOMER-A"));
+
+        mockMvc.perform(get("/api/v1/users/{userId}/customers", targetId)
+                .session(establishAdminSession()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0]").value("CUSTOMER-A"))
+            .andExpect(jsonPath("$[1]").doesNotExist());
+
+        verify(identityService).intersectCustomerAssignments(USER_ID, targetId);
+    }
+
+    @Test
+    void customerAccessReadRequiresGrantEvenForAdministrator() throws Exception {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(permissionsResolver.hasPermission(
+            USER_ID, "customer-access:read", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(false);
+
+        mockMvc.perform(get("/api/v1/users/{userId}/customers", targetId)
+                .session(establishAdminSession()))
+            .andExpect(status().isForbidden());
+
+        verify(identityService, never()).intersectCustomerAssignments(USER_ID, targetId);
+        verify(identityService, never()).requireUserById(targetId.toString());
+    }
+
+    @Test
+    void unrelatedCustomerAccessIsDeniedAndAssignmentMutationRemainsDenied() throws Exception {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(permissionsResolver.hasPermission(
+            USER_ID, "customer-access:read", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId, ORGANIZATION_ID, "Unrelated", null, "ACTIVE"
+        ));
+        when(hierarchyService.relationship(USER_ID, targetId))
+            .thenReturn(com.mockdashboard.backend.authorization.ManagementRelationship.UNRELATED);
+        MockHttpSession session = establishAdminSession();
+
+        mockMvc.perform(get("/api/v1/users/{userId}/customers", targetId).session(session))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                "/api/v1/users/{userId}/customers", targetId)
+                .session(session)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customerIds\":[]}"))
+            .andExpect(status().isForbidden());
     }
 
     @Test
@@ -146,6 +249,35 @@ class PostgresUserListAuthorizationIntegrationTest {
             .andExpect(status().isServiceUnavailable())
             .andExpect(jsonPath("$.message").value("Authorization data is temporarily unavailable"))
             .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not("private database detail")));
+    }
+
+    @Test
+    void hierarchyAndCustomerAssignmentInfrastructureFailuresReturn503() throws Exception {
+        when(permissionsResolver.hasPermission(USER_ID, "users:read", "organization", ORGANIZATION_ID.toString()))
+            .thenReturn(true);
+        when(hierarchyService.visibleUsers(USER_ID, ORGANIZATION_ID))
+            .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("private hierarchy detail"));
+        MockHttpSession session = establishAdminSession();
+
+        mockMvc.perform(get("/api/v1/users").session(session))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.message").value("Authorization data is temporarily unavailable"));
+
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(permissionsResolver.hasPermission(
+            USER_ID, "customer-access:read", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId, ORGANIZATION_ID, "Direct report", null, "ACTIVE"
+        ));
+        when(hierarchyService.relationship(USER_ID, targetId))
+            .thenReturn(com.mockdashboard.backend.authorization.ManagementRelationship.DIRECT_REPORT);
+        when(identityService.intersectCustomerAssignments(USER_ID, targetId))
+            .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("private assignment detail"));
+
+        mockMvc.perform(get("/api/v1/users/{userId}/customers", targetId).session(session))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.message").value("Authorization data is temporarily unavailable"));
     }
 
     @Test

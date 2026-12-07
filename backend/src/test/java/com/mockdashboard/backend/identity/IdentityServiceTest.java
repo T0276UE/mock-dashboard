@@ -122,6 +122,30 @@ class IdentityServiceTest {
     }
 
     @Test
+    void customerAssignmentIntersectionKeepsOnlyTargetAssignmentsAlsoHeldByActor() {
+        UUID actorId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(identityRepository.findCustomerIdsForUser(eq(actorId)))
+            .thenReturn(List.of("CUSTOMER-A", "CUSTOMER-B"));
+        when(identityRepository.findCustomerIdsForUser(eq(targetId)))
+            .thenReturn(List.of("CUSTOMER-B", "CUSTOMER-C"));
+
+        assertThat(identityService.intersectCustomerAssignments(actorId, targetId))
+            .containsExactly("CUSTOMER-B");
+    }
+
+    @Test
+    void selfCustomerAssignmentReadDoesNotApplyAnIntersection() {
+        UUID actorId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        when(identityRepository.findCustomerIdsForUser(eq(actorId)))
+            .thenReturn(List.of("CUSTOMER-A", "CUSTOMER-B"));
+
+        assertThat(identityService.intersectCustomerAssignments(actorId, actorId))
+            .containsExactly("CUSTOMER-A", "CUSTOMER-B");
+        verify(identityRepository).findCustomerIdsForUser(eq(actorId));
+    }
+
+    @Test
     void buildUserContext_buildsImmediateRelationsAndPathToRoot() {
         UUID orgId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         UUID treeId = UUID.fromString("22222222-2222-2222-2222-222222222222");

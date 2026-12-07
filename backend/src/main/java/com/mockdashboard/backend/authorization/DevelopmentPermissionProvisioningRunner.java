@@ -71,9 +71,10 @@ public class DevelopmentPermissionProvisioningRunner implements ApplicationRunne
                 )
             );
             case "provision" -> provision(expectedHost);
+            case "provision-user-visibility" -> provisionUserVisibility(expectedHost);
             case "cleanup" -> cleanup(expectedHost);
             default -> throw new IllegalArgumentException(
-                "Provisioning action must be inspect, provision, or cleanup."
+                "Provisioning action must be inspect, provision, provision-user-visibility, or cleanup."
             );
         }
         SpringApplication.exit(applicationContext);
@@ -95,6 +96,7 @@ public class DevelopmentPermissionProvisioningRunner implements ApplicationRunne
             "Provisioned %d scoped grants for manager=%s; snapshot-id=%s%n",
             snapshot.provisionedGrants().size(), snapshot.managerUserId(), snapshotId
         );
+        logCreatedGrants(snapshot);
     }
 
     private void cleanup(String expectedHost) throws IOException {
@@ -113,6 +115,36 @@ public class DevelopmentPermissionProvisioningRunner implements ApplicationRunne
             "Cleanup complete: grantsRevoked=%d catalogFlagsRestored=%d; snapshot-id=%s retained%n",
             result.grantsRevoked(), result.catalogFlagsRestored(), snapshotId
         );
+    }
+
+    private void provisionUserVisibility(String expectedHost) throws IOException {
+        UUID snapshotId = UUID.randomUUID();
+        Path snapshotPath = snapshotPath(snapshotId);
+        System.out.printf("Preparing recovery snapshot-id=%s%n", snapshotId);
+        DevelopmentProvisioningSnapshot snapshot = provisioningService.provisionUserVisibility(
+            expectedHost,
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.manager-user-id")),
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.subordinate-user-id")),
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.administrator-user-id")),
+            snapshotPath
+        );
+        System.out.printf(
+            "Provisioned only users:read and customer-access:read for manager=%s at organization scope; snapshot-id=%s%n",
+            snapshot.managerUserId(), snapshotId
+        );
+        logCreatedGrants(snapshot);
+    }
+
+    private void logCreatedGrants(DevelopmentProvisioningSnapshot snapshot) {
+        snapshot.provisionedGrants().forEach(grant -> System.out.printf(
+            "Provisioned grant-id=%d permission=%s scope=%s:%s state-version=%d audit-event-id=%d%n",
+            grant.grantId(),
+            grant.permissionCode(),
+            grant.scopeType(),
+            grant.scopeId(),
+            grant.resultingStateVersion(),
+            grant.auditEventId()
+        ));
     }
 
     private Path snapshotPath(UUID snapshotId) throws IOException {

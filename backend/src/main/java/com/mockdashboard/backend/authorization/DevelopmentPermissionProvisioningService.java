@@ -54,6 +54,11 @@ public class DevelopmentPermissionProvisioningService {
         "vehicles:read",
         "vehicles:upload"
     );
+    private static final List<String> USER_VISIBILITY_PERMISSIONS = List.of(
+        "users:read",
+        "customer-access:read"
+    );
+    private static final Set<String> ALLOWED_PROVISIONED_PERMISSIONS = Set.copyOf(SELECTED_PERMISSIONS);
 
     private final DataSource dataSource;
     private final JdbcTemplate jdbcTemplate;
@@ -151,20 +156,62 @@ public class DevelopmentPermissionProvisioningService {
         String customerId,
         Path snapshotPath
     ) {
+        return provision(
+            expectedHost,
+            managerUserId,
+            subordinateUserId,
+            administratorUserId,
+            customerId,
+            snapshotPath,
+            SELECTED_PERMISSIONS
+        );
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public DevelopmentProvisioningSnapshot provisionUserVisibility(
+        String expectedHost,
+        UUID managerUserId,
+        UUID subordinateUserId,
+        UUID administratorUserId,
+        Path snapshotPath
+    ) {
+        return provision(
+            expectedHost,
+            managerUserId,
+            subordinateUserId,
+            administratorUserId,
+            null,
+            snapshotPath,
+            USER_VISIBILITY_PERMISSIONS
+        );
+    }
+
+    private DevelopmentProvisioningSnapshot provision(
+        String expectedHost,
+        UUID managerUserId,
+        UUID subordinateUserId,
+        UUID administratorUserId,
+        String customerId,
+        Path snapshotPath,
+        List<String> selectedPermissions
+    ) {
         requireDevelopmentExecution();
         requireSnapshotPath(snapshotPath);
         DatabaseTarget target = confirmTarget(expectedHost);
-        if (customerId == null || customerId.isBlank()) {
+        boolean customerScopedProvisioning = selectedPermissions.stream()
+            .anyMatch(code -> !USER_VISIBILITY_PERMISSIONS.contains(code));
+        if (customerScopedProvisioning
+            && (customerId == null || customerId.isBlank()
+                || !identityService.hasCustomerAssignment(managerUserId, customerId))) {
             throw new IllegalArgumentException("A current customer assignment is required.");
         }
         DbAppUser manager = identityService.requireUserById(managerUserId.toString());
         DbAppUser subordinate = identityService.requireUserById(subordinateUserId.toString());
         DbAppUser administrator = identityService.requireUserById(administratorUserId.toString());
         if (!manager.organizationId().equals(subordinate.organizationId())
-            || !manager.organizationId().equals(administrator.organizationId())
-            || !identityService.hasCustomerAssignment(managerUserId, customerId)) {
+            || !manager.organizationId().equals(administrator.organizationId())) {
             throw new IllegalArgumentException(
-                "Provisioning identities must be active in one organization, with the selected customer currently assigned to the manager."
+                "Provisioning identities must be active in one organization."
             );
         }
         if (!"admin".equalsIgnoreCase(roleFor(administratorUserId))
@@ -186,32 +233,39 @@ public class DevelopmentPermissionProvisioningService {
             );
         }
 
-        Map<String, Boolean> originalFlags = readSelectedAssignmentFlags();
+        Map<String, Boolean> originalFlags = readSelectedAssignmentFlags(selectedPermissions);
         List<DevelopmentProvisioningSnapshot.UserPermissionStateSnapshot> initialStates =
             List.of(captureUserState(managerUserId), captureUserState(subordinateUserId),
                 captureUserState(administratorUserId));
-        long initialAuditEventCount = auditEventCount();
+        long initialAuditEventCount = auditEventCount(selectedPermissions);
         List<DevelopmentPermissionAuditSnapshot> initialAuditEvents =
-            captureAuditEvents(managerUserId, subordinateUserId, administratorUserId);
-        assertNoConflictingGrants(List.of(managerUserId, subordinateUserId, administratorUserId));
+            captureAuditEvents(managerUserId, subordinateUserId, administratorUserId, selectedPermissions);
+        assertNoConflictingGrants(
+            List.of(managerUserId, subordinateUserId, administratorUserId),
+            selectedPermissions
+        );
 
-        setSelectedAssignmentFlags(true);
-        Map<String, String> provisionedCatalogRowVersions = selectedCatalogRowVersions();
+        setSelectedAssignmentFlags(selectedPermissions, true);
+        Map<String, String> provisionedCatalogRowVersions = selectedCatalogRowVersions(selectedPermissions);
         List<DevelopmentProvisionedGrant> grants = new ArrayList<>();
-        grants.add(grant(managerUserId, "users:read", "organization", organizationScope, administratorUserId));
-        grants.add(grant(
-            managerUserId, "customer-access:read", "organization", organizationScope, administratorUserId
-        ));
-        grants.add(grant(managerUserId, "customers:read", "customer", customerId.trim(), administratorUserId));
-        grants.add(grant(managerUserId, "vehicles:read", "customer", customerId.trim(), administratorUserId));
-        grants.add(grant(managerUserId, "vehicles:upload", "customer", customerId.trim(), administratorUserId));
+        for (String permissionCode : selectedPermissions) {
+            boolean organizationScoped = USER_VISIBILITY_PERMISSIONS.contains(permissionCode);
+            grants.add(grant(
+                managerUserId,
+                permissionCode,
+                organizationScoped ? "organization" : "customer",
+                organizationScoped ? organizationScope : customerId.trim(),
+                administratorUserId
+            ));
+        }
 
-        if (!permissionsResolver.hasPermission(
-                managerUserId, "users:read", "organization", organizationScope)
-            || !permissionsResolver.hasPermission(
-                managerUserId, "customer-access:read", "organization", organizationScope)
-            || !permissionsResolver.hasPermission(
-                managerUserId, "vehicles:read", "customer", customerId.trim())
+        boolean missingProvisionedGrant = selectedPermissions.stream().anyMatch(permissionCode -> {
+            boolean organizationScoped = USER_VISIBILITY_PERMISSIONS.contains(permissionCode);
+            String scopeType = organizationScoped ? "organization" : "customer";
+            String scopeId = organizationScoped ? organizationScope : customerId.trim();
+            return !permissionsResolver.hasPermission(managerUserId, permissionCode, scopeType, scopeId);
+        });
+        if (missingProvisionedGrant
             || permissionsResolver.hasPermission(
                 subordinateUserId, "users:read", "organization", organizationScope)
             || permissionsResolver.hasPermission(
@@ -229,7 +283,7 @@ public class DevelopmentPermissionProvisioningService {
             managerUserId,
             subordinateUserId,
             administratorUserId,
-            customerId.trim(),
+            customerId == null ? null : customerId.trim(),
             originalFlags,
             provisionedCatalogRowVersions,
             initialStates,
@@ -255,6 +309,7 @@ public class DevelopmentPermissionProvisioningService {
         }
 
         int revoked = 0;
+        Set<String> selectedPermissions = snapshot.originalAssignmentFlags().keySet();
         for (DevelopmentProvisionedGrant provisionedGrant : snapshot.provisionedGrants()) {
             List<DirectPermissionGrant> matchingGrants = grantRepository.findDirectGrants(provisionedGrant.userId()).stream()
                 .filter(grant -> grant.grantId() == provisionedGrant.grantId())
@@ -266,7 +321,7 @@ public class DevelopmentPermissionProvisioningService {
                 continue;
             }
             DirectPermissionGrant current = matchingGrants.get(0);
-            if (!SELECTED_PERMISSIONS.contains(provisionedGrant.permissionCode())
+            if (!selectedPermissions.contains(provisionedGrant.permissionCode())
                 || !current.permissionCode().equals(provisionedGrant.permissionCode())
                 || !current.scopeType().equals(provisionedGrant.scopeType())
                 || !java.util.Objects.equals(current.scopeId(), provisionedGrant.scopeId())
@@ -333,16 +388,45 @@ public class DevelopmentPermissionProvisioningService {
             version,
             REASON
         );
+        long resultingStateVersion = grantRepository.findStateVersion(userId);
+        Long auditEventId = jdbcTemplate.queryForObject("""
+            select event_id
+            from permission_audit_event
+            where grant_id = ?
+              and actor_user_id = ?
+              and target_user_id = ?
+              and permission_code = ?
+              and operation = 'GRANT'
+              and scope_type = ?
+              and scope_id is not distinct from ?
+              and state_version = ?
+              and reason = ?
+            order by event_id desc
+            limit 1
+            """,
+            Long.class,
+            grantId,
+            actorUserId,
+            userId,
+            permissionCode,
+            scopeType,
+            scopeId,
+            resultingStateVersion,
+            REASON
+        );
+        if (auditEventId == null) {
+            throw new IllegalStateException("The permission grant audit event could not be verified.");
+        }
         return new DevelopmentProvisionedGrant(
-            userId, grantId, permissionCode, scopeType, scopeId, grantRepository.findStateVersion(userId)
+            userId, grantId, permissionCode, scopeType, scopeId, resultingStateVersion, auditEventId
         );
     }
 
-    private void assertNoConflictingGrants(List<UUID> userIds) {
+    private void assertNoConflictingGrants(List<UUID> userIds, List<String> selectedPermissions) {
         Set<UUID> selectedUsers = Set.copyOf(userIds);
         for (UUID userId : selectedUsers) {
             boolean conflict = grantRepository.findDirectGrants(userId).stream()
-                .anyMatch(grant -> SELECTED_PERMISSIONS.contains(grant.permissionCode())
+                .anyMatch(grant -> selectedPermissions.contains(grant.permissionCode())
                     && grant.revokedAt() == null);
             if (conflict) {
                 throw new IllegalArgumentException(
@@ -352,14 +436,15 @@ public class DevelopmentPermissionProvisioningService {
         }
     }
 
-    private Map<String, Boolean> readSelectedAssignmentFlags() {
+    private Map<String, Boolean> readSelectedAssignmentFlags(List<String> selectedPermissions) {
+        String placeholders = placeholders(selectedPermissions.size());
         Map<String, PermissionDefinition> definitions = jdbcTemplate.query("""
             select permission_code, resource_type, action, description, is_active, direct_assignment_allowed
             from permission_definition
-            where permission_code in (?, ?, ?, ?, ?)
+            where permission_code in (%s)
             order by permission_code
             for update
-            """,
+            """.formatted(placeholders),
             (rs, rowNum) -> new PermissionDefinition(
                 rs.getString("permission_code"),
                 rs.getString("resource_type"),
@@ -368,16 +453,16 @@ public class DevelopmentPermissionProvisioningService {
                 rs.getBoolean("is_active"),
                 rs.getBoolean("direct_assignment_allowed")
             ),
-            SELECTED_PERMISSIONS.toArray()
+            selectedPermissions.toArray()
         ).stream().collect(java.util.stream.Collectors.toMap(
             PermissionDefinition::permissionCode,
             definition -> definition
         ));
-        if (!definitions.keySet().equals(Set.copyOf(SELECTED_PERMISSIONS))) {
+        if (!definitions.keySet().equals(Set.copyOf(selectedPermissions))) {
             throw new IllegalStateException("A required development permission is missing from the catalog.");
         }
         Map<String, Boolean> result = new LinkedHashMap<>();
-        for (String code : SELECTED_PERMISSIONS) {
+        for (String code : selectedPermissions) {
             PermissionDefinition definition = definitions.get(code);
             if (!definition.active()) {
                 throw new IllegalStateException("A required development permission is inactive.");
@@ -387,8 +472,8 @@ public class DevelopmentPermissionProvisioningService {
         return Map.copyOf(result);
     }
 
-    private void setSelectedAssignmentFlags(boolean allowed) {
-        SELECTED_PERMISSIONS.forEach(code -> setAssignmentFlag(code, allowed));
+    private void setSelectedAssignmentFlags(List<String> selectedPermissions, boolean allowed) {
+        selectedPermissions.forEach(code -> setAssignmentFlag(code, allowed));
     }
 
     private void setAssignmentFlag(String permissionCode, boolean allowed) {
@@ -425,9 +510,9 @@ public class DevelopmentPermissionProvisioningService {
         return flags.get(0);
     }
 
-    private Map<String, String> selectedCatalogRowVersions() {
+    private Map<String, String> selectedCatalogRowVersions(List<String> selectedPermissions) {
         Map<String, String> versions = new LinkedHashMap<>();
-        for (String code : SELECTED_PERMISSIONS) {
+        for (String code : selectedPermissions) {
             versions.put(code, lockAndReadCatalogFlag(code).rowVersion());
         }
         return Map.copyOf(versions);
@@ -455,34 +540,37 @@ public class DevelopmentPermissionProvisioningService {
         );
     }
 
-    private long auditEventCount() {
+    private long auditEventCount(List<String> selectedPermissions) {
         return jdbcTemplate.queryForObject("""
             select count(*)
             from permission_audit_event
-            where permission_code in (?, ?, ?, ?, ?)
-            """, Long.class, SELECTED_PERMISSIONS.toArray());
+            where permission_code in (%s)
+            """.formatted(placeholders(selectedPermissions.size())),
+            Long.class,
+            selectedPermissions.toArray());
     }
 
     private List<DevelopmentPermissionAuditSnapshot> captureAuditEvents(
         UUID managerUserId,
         UUID subordinateUserId,
-        UUID administratorUserId
+        UUID administratorUserId,
+        List<String> selectedPermissions
     ) {
-        Object[] arguments = new Object[3 + SELECTED_PERMISSIONS.size()];
+        Object[] arguments = new Object[3 + selectedPermissions.size()];
         arguments[0] = managerUserId;
         arguments[1] = subordinateUserId;
         arguments[2] = administratorUserId;
-        for (int index = 0; index < SELECTED_PERMISSIONS.size(); index++) {
-            arguments[index + 3] = SELECTED_PERMISSIONS.get(index);
+        for (int index = 0; index < selectedPermissions.size(); index++) {
+            arguments[index + 3] = selectedPermissions.get(index);
         }
         return jdbcTemplate.query("""
             select event_id, organization_id, grant_id, actor_user_id, target_user_id,
-                   permission_code, operation, scope_type, scope_id, state_version, reason, occurred_at
+                 permission_code, operation, scope_type, scope_id, state_version, reason, occurred_at
             from permission_audit_event
             where target_user_id in (?, ?, ?)
-              and permission_code in (?, ?, ?, ?, ?)
+            and permission_code in (%s)
             order by event_id
-            """,
+            """.formatted(placeholders(selectedPermissions.size())),
             (rs, rowNum) -> new DevelopmentPermissionAuditSnapshot(
                 rs.getLong("event_id"),
                 rs.getObject("organization_id", UUID.class),
@@ -506,7 +594,8 @@ public class DevelopmentPermissionProvisioningService {
             select exists (
                 select 1
                 from permission_audit_event
-                where grant_id = ?
+                where (? = 0 or event_id = ?)
+                  and grant_id = ?
                   and actor_user_id = ?
                   and target_user_id = ?
                   and permission_code = ?
@@ -518,6 +607,8 @@ public class DevelopmentPermissionProvisioningService {
             )
             """,
             Boolean.class,
+            grant.auditEventId(),
+            grant.auditEventId(),
             grant.grantId(),
             actorUserId,
             grant.userId(),
@@ -532,38 +623,54 @@ public class DevelopmentPermissionProvisioningService {
 
     private boolean hasExpectedSnapshotContents(DevelopmentProvisioningSnapshot snapshot) {
         if (snapshot.originalAssignmentFlags() == null
-            || !snapshot.originalAssignmentFlags().keySet().equals(Set.copyOf(SELECTED_PERMISSIONS))
+            || snapshot.originalAssignmentFlags().isEmpty()
+            || !ALLOWED_PROVISIONED_PERMISSIONS.containsAll(snapshot.originalAssignmentFlags().keySet())
             || snapshot.originalAssignmentFlags().values().stream().anyMatch(java.util.Objects::isNull)
             || snapshot.provisionedCatalogRowVersions() == null
-            || !snapshot.provisionedCatalogRowVersions().keySet().equals(Set.copyOf(SELECTED_PERMISSIONS))
+            || !snapshot.provisionedCatalogRowVersions().keySet().equals(snapshot.originalAssignmentFlags().keySet())
             || snapshot.provisionedCatalogRowVersions().values().stream()
                 .anyMatch(value -> value == null || value.isBlank())
             || snapshot.provisionedGrants() == null
-            || snapshot.provisionedGrants().size() != 5
+            || snapshot.provisionedGrants().size() != snapshot.originalAssignmentFlags().size()
             || snapshot.managerUserId() == null
-            || snapshot.organizationId() == null
-            || snapshot.customerId() == null
-            || snapshot.customerId().isBlank()) {
+            || snapshot.organizationId() == null) {
             return false;
         }
-        Map<String, String> expectedScopes = Map.of(
-            "users:read", "organization:" + snapshot.organizationId(),
-            "customer-access:read", "organization:" + snapshot.organizationId(),
-            "customers:read", "customer:" + snapshot.customerId(),
-            "vehicles:read", "customer:" + snapshot.customerId(),
-            "vehicles:upload", "customer:" + snapshot.customerId()
-        );
+        long provisionedAuditIdCount = snapshot.provisionedGrants().stream()
+            .filter(grant -> grant != null && grant.auditEventId() > 0)
+            .count();
+        if (provisionedAuditIdCount != 0 && provisionedAuditIdCount != snapshot.provisionedGrants().size()) {
+            return false;
+        }
+        Map<String, String> expectedScopes = new LinkedHashMap<>();
+        for (String permissionCode : snapshot.originalAssignmentFlags().keySet()) {
+            if (USER_VISIBILITY_PERMISSIONS.contains(permissionCode)) {
+                expectedScopes.put(permissionCode, "organization:" + snapshot.organizationId());
+            } else if (snapshot.customerId() != null && !snapshot.customerId().isBlank()) {
+                expectedScopes.put(permissionCode, "customer:" + snapshot.customerId());
+            } else {
+                return false;
+            }
+        }
         Set<String> seen = new java.util.HashSet<>();
         for (DevelopmentProvisionedGrant grant : snapshot.provisionedGrants()) {
             if (grant == null || grant.grantId() <= 0 || grant.permissionCode() == null
-                || grant.scopeType() == null || !snapshot.managerUserId().equals(grant.userId())
+                || grant.auditEventId() < 0 || grant.scopeType() == null
+                || !snapshot.managerUserId().equals(grant.userId())
                 || !seen.add(grant.permissionCode())
                 || !expectedScopes.getOrDefault(grant.permissionCode(), "")
                     .equals(grant.scopeType() + ":" + grant.scopeId())) {
                 return false;
             }
         }
-        return seen.equals(Set.copyOf(SELECTED_PERMISSIONS));
+        return seen.equals(snapshot.originalAssignmentFlags().keySet());
+    }
+
+    private String placeholders(int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("At least one permission code must be selected.");
+        }
+        return String.join(", ", java.util.Collections.nCopies(count, "?"));
     }
 
     private String roleFor(UUID userId) {

@@ -14,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +71,32 @@ public class IdentityService {
 
         Map<UUID, UUID> managerByUser = loadManagerByUser(organizationId);
         return identityRepository.findActiveUserProfiles(organizationId).stream()
+            .map(profile -> toUserSummary(profile, managerByUser.get(profile.id())))
+            .map(user -> new AccessUser(
+                user.userId().toString(),
+                user.displayName(),
+                user.email(),
+                user.managerUserId(),
+                user.role(),
+                user.permissions(),
+                user.status()
+            ))
+            .toList();
+    }
+
+    public List<AccessUser> listAccessUsers(
+        UUID organizationId,
+        Set<UUID> visibleUserIds,
+        Map<UUID, UUID> visibleManagerByUser
+    ) {
+        if (organizationId == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "An organization scope is required.");
+        }
+        if (visibleUserIds == null || visibleUserIds.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, UUID> managerByUser = visibleManagerByUser == null ? Map.of() : visibleManagerByUser;
+        return identityRepository.findActiveUserProfiles(organizationId, visibleUserIds).stream()
             .map(profile -> toUserSummary(profile, managerByUser.get(profile.id())))
             .map(user -> new AccessUser(
                 user.userId().toString(),
@@ -163,6 +190,20 @@ public class IdentityService {
         UUID parsedUserId = parseUserId(userId);
         requireUserById(userId);
         return identityRepository.findCustomerIdsForUser(parsedUserId);
+    }
+
+    public List<String> intersectCustomerAssignments(UUID actorUserId, UUID targetUserId) {
+        if (actorUserId == null || targetUserId == null) {
+            throw new IllegalArgumentException("Actor and target user IDs are required.");
+        }
+        List<String> targetAssignments = identityRepository.findCustomerIdsForUser(targetUserId);
+        if (actorUserId.equals(targetUserId)) {
+            return targetAssignments;
+        }
+        Set<String> actorAssignments = new HashSet<>(
+            identityRepository.findCustomerIdsForUser(actorUserId)
+        );
+        return targetAssignments.stream().filter(actorAssignments::contains).toList();
     }
 
     public boolean hasCustomerAssignment(UUID userId, String customerId) {

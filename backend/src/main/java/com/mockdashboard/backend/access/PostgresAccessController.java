@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @Profile("postgres")
@@ -44,12 +45,19 @@ public class PostgresAccessController {
             authentication,
             "users:read"
         );
-        return identityService.listAccessUsers(caller.organizationId());
+        var visibleUsers = permissionAuthorizationService.visibleUsers(caller);
+        return identityService.listAccessUsers(
+            caller.organizationId(),
+            visibleUsers.userIds(),
+            visibleUsers.managerByUser()
+        );
     }
 
     @GetMapping("/api/v1/users/{userId}/customers")
-    public List<String> getUserCustomers(@PathVariable String userId) {
-        return identityService.getCustomerAccess(userId);
+    public List<String> getUserCustomers(@PathVariable UUID userId, Authentication authentication) {
+        var target = permissionAuthorizationService.requireCustomerAccessReadTarget(authentication, userId);
+        var actor = authenticatedUserService.requireCurrentUser(authentication);
+        return identityService.intersectCustomerAssignments(actor.userId(), target.id());
     }
 
     @PutMapping("/api/v1/users/{userId}/customers")

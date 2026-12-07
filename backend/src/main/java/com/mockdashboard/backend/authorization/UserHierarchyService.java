@@ -127,6 +127,125 @@ public class UserHierarchyService {
             || relationship == ManagementRelationship.TRANSITIVE_DESCENDANT;
     }
 
+    public VisibleUsers visibleUsers(UUID actorUserId, UUID organizationId) {
+        if (actorUserId == null || organizationId == null || identityService == null) {
+            throw new IllegalStateException("PostgreSQL management-tree data is unavailable.");
+        }
+        DbAppUser actor = identityService.requireUserById(actorUserId.toString());
+        if (!organizationId.equals(actor.organizationId())) {
+            throw new IllegalArgumentException("The actor does not belong to the requested organization.");
+        }
+
+        Map<UUID, String> statuses = identityService.findUserStatuses(organizationId);
+        Set<UUID> visibleIds = new HashSet<>();
+        visibleIds.add(actorUserId);
+
+        Optional<Map<UUID, UUID>> currentTree;
+        try {
+            currentTree = identityService.findCurrentManagerByUser(organizationId);
+        } catch (ResponseStatusException exception) {
+            if (exception.getStatusCode().value() == 422) {
+                return new VisibleUsers(Set.copyOf(visibleIds), Map.of());
+            }
+            throw exception;
+        }
+        if (currentTree.isEmpty()) {
+            return new VisibleUsers(Set.copyOf(visibleIds), Map.of());
+        }
+
+        Map<UUID, UUID> managerByUser = currentTree.get();
+        if (!managerByUser.containsKey(actorUserId)) {
+            return new VisibleUsers(Set.copyOf(visibleIds), Map.of());
+        }
+        if (!isValidAncestryToRoot(actorUserId, managerByUser, statuses)) {
+            return new VisibleUsers(Set.copyOf(visibleIds), Map.of());
+        }
+
+        Map<UUID, Boolean> descendantVisibility = new HashMap<>();
+        statuses.forEach((candidateId, status) -> {
+            if ("ACTIVE".equalsIgnoreCase(status)
+                && (candidateId.equals(actorUserId)
+                    || isVisibleDescendant(
+                        candidateId,
+                        actorUserId,
+                        managerByUser,
+                        statuses,
+                        descendantVisibility
+                    ))) {
+                visibleIds.add(candidateId);
+            }
+        });
+
+        Map<UUID, UUID> visibleManagerByUser = new HashMap<>();
+        for (UUID visibleId : visibleIds) {
+            UUID managerId = managerByUser.get(visibleId);
+            if (managerId != null && visibleIds.contains(managerId)) {
+                visibleManagerByUser.put(visibleId, managerId);
+            }
+        }
+        return new VisibleUsers(Set.copyOf(visibleIds), Map.copyOf(visibleManagerByUser));
+    }
+
+    private boolean isValidAncestryToRoot(
+        UUID userId,
+        Map<UUID, UUID> managerByUser,
+        Map<UUID, String> statuses
+    ) {
+        Set<UUID> visited = new HashSet<>();
+        UUID current = userId;
+        while (current != null) {
+            if (!visited.add(current)
+                || !managerByUser.containsKey(current)
+                || !"ACTIVE".equalsIgnoreCase(statuses.get(current))) {
+                return false;
+            }
+            current = managerByUser.get(current);
+        }
+        return true;
+    }
+
+    private boolean isVisibleDescendant(
+        UUID candidateId,
+        UUID actorUserId,
+        Map<UUID, UUID> managerByUser,
+        Map<UUID, String> statuses,
+        Map<UUID, Boolean> visibilityMemo
+    ) {
+        Set<UUID> visited = new HashSet<>();
+        List<UUID> path = new java.util.ArrayList<>();
+        UUID current = candidateId;
+        boolean visible = false;
+        while (!current.equals(actorUserId)) {
+            Boolean memoized = visibilityMemo.get(current);
+            if (memoized != null) {
+                visible = memoized;
+                break;
+            }
+            if (!visited.add(current)
+                || !managerByUser.containsKey(current)
+                || !"ACTIVE".equalsIgnoreCase(statuses.get(current))) {
+                visible = false;
+                break;
+            }
+            path.add(current);
+            current = managerByUser.get(current);
+            if (current == null) {
+                visible = false;
+                break;
+            }
+            if (current.equals(actorUserId)) {
+                visible = true;
+            }
+        }
+        for (UUID pathUserId : path) {
+            visibilityMemo.put(pathUserId, visible);
+        }
+        return visible;
+    }
+
+    public record VisibleUsers(Set<UUID> userIds, Map<UUID, UUID> managerByUser) {
+    }
+
     private boolean managesUserInActiveTree(String managerUserId, String userId) {
         Map<String, String> managerByUser = new HashMap<>();
         for (AccessUser user : identityService.listAccessUsers()) {

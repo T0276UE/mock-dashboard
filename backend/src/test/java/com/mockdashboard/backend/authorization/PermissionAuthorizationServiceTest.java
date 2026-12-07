@@ -188,6 +188,52 @@ class PermissionAuthorizationServiceTest {
     }
 
     @Test
+    void customerAccessReadAllowsSelfAndDescendantsButRejectsUnrelatedUpwardAndCrossOrganizationTargets() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId, ORGANIZATION_ID, "Target", null, "ACTIVE"
+        ));
+        when(identityService.requireUserById(OTHER_ORGANIZATION_ID.toString())).thenReturn(new DbAppUser(
+            OTHER_ORGANIZATION_ID, OTHER_ORGANIZATION_ID, "Other organization user", null, "ACTIVE"
+        ));
+        when(resolver.hasPermission(
+            USER_ID, "customer-access:read", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+        when(hierarchyService.relationship(USER_ID, USER_ID)).thenReturn(ManagementRelationship.SELF);
+
+        assertEquals(USER_ID, authorizationService.requireCustomerAccessReadTarget(
+            authentication(USER_ID, false), USER_ID
+        ).id());
+        when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(ManagementRelationship.DIRECT_REPORT);
+        assertEquals(targetId, authorizationService.requireCustomerAccessReadTarget(
+            authentication(USER_ID, false), targetId
+        ).id());
+        when(hierarchyService.relationship(USER_ID, targetId))
+            .thenReturn(ManagementRelationship.TRANSITIVE_DESCENDANT);
+        assertEquals(targetId, authorizationService.requireCustomerAccessReadTarget(
+            authentication(USER_ID, false), targetId
+        ).id());
+
+        when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(ManagementRelationship.UNRELATED);
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireCustomerAccessReadTarget(authentication(USER_ID, false), targetId)
+        ).getStatusCode());
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireCustomerAccessReadTarget(authentication(USER_ID, false), OTHER_ORGANIZATION_ID)
+        ).getStatusCode());
+    }
+
+    @Test
+    void customerAccessReadWithoutEffectivePermissionIsDeniedBeforeTargetLookup() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireCustomerAccessReadTarget(authentication(USER_ID, true), targetId)
+        ).getStatusCode());
+        verify(identityService, never()).requireUserById(targetId.toString());
+    }
+
+    @Test
     void visibilityCanEnforceDirectOrTransitiveRelationshipBoundaries() {
         UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
         when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(

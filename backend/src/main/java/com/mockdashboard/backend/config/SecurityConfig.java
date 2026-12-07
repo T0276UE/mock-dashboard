@@ -37,8 +37,10 @@ public class SecurityConfig {
             .sameSite("Lax")
             .secure(!localProfile && !developmentAuthProfile));
 
+        if (!"none".equalsIgnoreCase(environment.getProperty("spring.main.web-application-type"))) {
+            http.cors(Customizer.withDefaults());
+        }
         http
-            .cors(Customizer.withDefaults())
             .csrf(csrf -> csrf
                 .csrfTokenRepository(csrfTokenRepository)
                 .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
@@ -60,9 +62,10 @@ public class SecurityConfig {
                     auth.requestMatchers("/api/v1/dev/users", "/api/v1/dev/session").permitAll()
                         .requestMatchers("/api/v1/me/context", "/api/v1/session/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/users").authenticated()
-                        .requestMatchers(
-                            "/api/v1/users/*/**",
-                            "/api/v1/users/authorization/**",
+                    .requestMatchers(HttpMethod.GET, "/api/v1/users/*/customers").authenticated()
+                    .requestMatchers(
+                        "/api/v1/users/*/**",
+                        "/api/v1/users/authorization/**",
                             "/api/v1/local-vin-access/**",
                             "/api/v1/customer-access/**"
                         ).denyAll()
@@ -70,6 +73,7 @@ public class SecurityConfig {
                 } else if (postgresProfile) {
                     auth.requestMatchers("/api/v1/session/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/users").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/users/*/customers").authenticated()
                         .requestMatchers(
                             "/api/v1/dev/**",
                             "/api/v1/me/context",

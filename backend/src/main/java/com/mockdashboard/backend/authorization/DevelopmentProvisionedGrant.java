@@ -8,6 +8,17 @@ public record DevelopmentProvisionedGrant(
     String permissionCode,
     String scopeType,
     String scopeId,
-    long resultingStateVersion
+    long resultingStateVersion,
+    long auditEventId
 ) {
+    public DevelopmentProvisionedGrant(
+        UUID userId,
+        long grantId,
+        String permissionCode,
+        String scopeType,
+        String scopeId,
+        long resultingStateVersion
+    ) {
+        this(userId, grantId, permissionCode, scopeType, scopeId, resultingStateVersion, 0L);
+    }
 }

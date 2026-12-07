@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -126,6 +127,63 @@ class PostgresUserHierarchyServiceTest {
         ));
 
         assertEquals(ManagementRelationship.INVALID_HIERARCHY, hierarchyService.relationship(ROOT, MEMBER));
+    }
+
+    @Test
+    void resolvesVisibleUserIdsInOneSnapshotAndExcludesUnrelatedAndInvalidBranches() {
+        when(identityService.findCurrentManagerByUser(ORGANIZATION_ID)).thenReturn(Optional.of(tree(
+            ROOT, null,
+            MANAGER, ROOT,
+            MEMBER, MANAGER,
+            PEER, ROOT,
+            CYCLE_A, CYCLE_B,
+            CYCLE_B, CYCLE_A
+        )));
+
+        UserHierarchyService.VisibleUsers visible = hierarchyService.visibleUsers(MANAGER, ORGANIZATION_ID);
+
+        assertEquals(Set.of(MANAGER, MEMBER), visible.userIds());
+        assertEquals(Map.of(MEMBER, MANAGER), visible.managerByUser());
+    }
+
+    @Test
+    void missingOrInvalidSnapshotLeavesOnlyIndependentlyAuthorizedSelfVisible() {
+        when(identityService.findCurrentManagerByUser(ORGANIZATION_ID)).thenReturn(Optional.empty());
+        assertEquals(
+            Set.of(MANAGER),
+            hierarchyService.visibleUsers(MANAGER, ORGANIZATION_ID).userIds()
+        );
+
+        when(identityService.findCurrentManagerByUser(ORGANIZATION_ID)).thenReturn(Optional.of(tree(
+            ROOT, MEMBER,
+            MANAGER, ROOT,
+            MEMBER, MANAGER
+        )));
+        assertEquals(
+            Set.of(MANAGER),
+            hierarchyService.visibleUsers(MANAGER, ORGANIZATION_ID).userIds()
+        );
+    }
+
+    @Test
+    void inactivePathAndCrossOrganizationReferencesDoNotExpandVisibility() {
+        when(identityService.findCurrentManagerByUser(ORGANIZATION_ID)).thenReturn(Optional.of(tree(
+            ROOT, null,
+            MANAGER, ROOT,
+            MEMBER, MANAGER,
+            PEER, ROOT
+        )));
+        when(identityService.findUserStatuses(ORGANIZATION_ID)).thenReturn(Map.of(
+            ROOT, "ACTIVE",
+            MANAGER, "INACTIVE",
+            MEMBER, "ACTIVE",
+            PEER, "ACTIVE"
+        ));
+
+        assertEquals(
+            Set.of(MANAGER),
+            hierarchyService.visibleUsers(MANAGER, ORGANIZATION_ID).userIds()
+        );
     }
 
     private DbAppUser user(UUID id, UUID organizationId) {

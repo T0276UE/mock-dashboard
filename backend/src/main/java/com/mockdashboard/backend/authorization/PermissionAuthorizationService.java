@@ -100,6 +100,13 @@ public class PermissionAuthorizationService {
         );
     }
 
+    public UserHierarchyService.VisibleUsers visibleUsers(AuthenticatedMarketplaceUser actor) {
+        if (actor == null || actor.organizationId() == null) {
+            throw forbidden();
+        }
+        return userHierarchyService.visibleUsers(actor.userId(), actor.organizationId());
+    }
+
     public AuthenticatedMarketplaceUser requireSelfPermission(
         Authentication authentication,
         String permissionCode,
@@ -162,6 +169,34 @@ public class PermissionAuthorizationService {
             throw forbidden();
         }
         requirePermission(actor, permissionCode, scopeType, actor.organizationId().toString());
+        return target;
+    }
+
+    public DbAppUser requireCustomerAccessReadTarget(
+        Authentication authentication,
+        UUID targetUserId
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        requirePermission(
+            actor,
+            "customer-access:read",
+            "organization",
+            actor.organizationId().toString()
+        );
+        if (targetUserId == null) {
+            throw forbidden();
+        }
+
+        DbAppUser target = identityService.requireUserById(targetUserId.toString());
+        if (!actor.organizationId().equals(target.organizationId())) {
+            throw forbidden();
+        }
+        ManagementRelationship relationship = userHierarchyService.relationship(actor.userId(), targetUserId);
+        if (relationship != ManagementRelationship.SELF
+            && relationship != ManagementRelationship.DIRECT_REPORT
+            && relationship != ManagementRelationship.TRANSITIVE_DESCENDANT) {
+            throw forbidden();
+        }
         return target;
     }
 

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Comparator;
 import java.util.Set;
 import java.util.UUID;
 
@@ -56,6 +57,24 @@ public class IdentityRepository {
         String sql = buildUserProfileSql()
             + " where au.status = 'ACTIVE' and au.organization_id = ? order by au.display_name asc, au.id asc";
         return jdbcTemplate.query(sql, this::mapUserProfile, organizationId);
+    }
+
+    public List<DbUserProfile> findActiveUserProfiles(UUID organizationId, Set<UUID> visibleUserIds) {
+        if (organizationId == null || visibleUserIds == null || visibleUserIds.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> orderedIds = visibleUserIds.stream().sorted(Comparator.naturalOrder()).toList();
+        String placeholders = String.join(", ", java.util.Collections.nCopies(orderedIds.size(), "?"));
+        String sql = buildUserProfileSql()
+            + " where au.status = 'ACTIVE' and au.organization_id = ? and au.id in ("
+            + placeholders
+            + ") order by au.display_name asc, au.id asc";
+        Object[] parameters = new Object[orderedIds.size() + 1];
+        parameters[0] = organizationId;
+        for (int index = 0; index < orderedIds.size(); index++) {
+            parameters[index + 1] = orderedIds.get(index);
+        }
+        return jdbcTemplate.query(sql, this::mapUserProfile, parameters);
     }
 
     public Set<UUID> findActiveUserIds(UUID organizationId) {
