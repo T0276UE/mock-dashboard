@@ -60,21 +60,28 @@ public class DevelopmentPermissionProvisioningService {
     );
     private static final String CUSTOMER_ASSIGNMENT_WRITE_PERMISSION = "customer-access:update";
     private static final String USER_ROLE_UPDATE_PERMISSION = "users:role:update";
+    private static final String USER_MANAGER_UPDATE_PERMISSION = "users:manager:update";
     private static final List<String> CUSTOMER_ASSIGNMENT_WRITE_PERMISSIONS =
         List.of(CUSTOMER_ASSIGNMENT_WRITE_PERMISSION);
     private static final List<String> USER_ROLE_UPDATE_PERMISSIONS = List.of(USER_ROLE_UPDATE_PERMISSION);
+    private static final List<String> USER_MANAGER_UPDATE_PERMISSIONS =
+        List.of(USER_MANAGER_UPDATE_PERMISSION);
     private static final Set<String> ORGANIZATION_SCOPED_PERMISSIONS = Set.of(
         "users:read",
         "customer-access:read",
         CUSTOMER_ASSIGNMENT_WRITE_PERMISSION,
-        USER_ROLE_UPDATE_PERMISSION
+        USER_ROLE_UPDATE_PERMISSION,
+        USER_MANAGER_UPDATE_PERMISSION
     );
     private static final Set<String> ALLOWED_PROVISIONED_PERMISSIONS = java.util.stream.Stream.concat(
         java.util.stream.Stream.concat(
             SELECTED_PERMISSIONS.stream(),
             CUSTOMER_ASSIGNMENT_WRITE_PERMISSIONS.stream()
         ),
-        USER_ROLE_UPDATE_PERMISSIONS.stream()
+        java.util.stream.Stream.concat(
+            USER_ROLE_UPDATE_PERMISSIONS.stream(),
+            USER_MANAGER_UPDATE_PERMISSIONS.stream()
+        )
     ).collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private final DataSource dataSource;
@@ -275,6 +282,7 @@ public class DevelopmentPermissionProvisioningService {
                 "The provisional user role update permission conflicts with the persisted catalog definition."
             );
         }
+
         return provision(
             expectedHost,
             managerUserId,
@@ -283,6 +291,47 @@ public class DevelopmentPermissionProvisioningService {
             null,
             snapshotPath,
             USER_ROLE_UPDATE_PERMISSIONS
+        );
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public DevelopmentProvisioningSnapshot provisionUserManagerUpdate(
+        String expectedHost,
+        UUID managerUserId,
+        UUID subordinateUserId,
+        UUID administratorUserId,
+        Path snapshotPath
+    ) {
+        requireDevelopmentExecution();
+        requireSnapshotPath(snapshotPath);
+        confirmTarget(expectedHost);
+        PermissionDefinition definition = new PermissionDefinition(
+            USER_MANAGER_UPDATE_PERMISSION,
+            "users",
+            "manager:update",
+            "Modify manager relationships within the authorized management hierarchy",
+            true,
+            false
+        );
+        grantRepository.insertCatalogDefinitionIfAbsent(definition);
+        PermissionDefinition persistedDefinition = grantRepository
+            .findCatalogDefinition(USER_MANAGER_UPDATE_PERMISSION)
+            .orElseThrow(() -> new IllegalStateException(
+                "The provisional user manager update permission could not be provisioned."
+            ));
+        if (!definition.equals(persistedDefinition)) {
+            throw new IllegalStateException(
+                "The provisional user manager update permission conflicts with the persisted catalog definition."
+            );
+        }
+        return provision(
+            expectedHost,
+            managerUserId,
+            subordinateUserId,
+            administratorUserId,
+            null,
+            snapshotPath,
+            USER_MANAGER_UPDATE_PERMISSIONS
         );
     }
 

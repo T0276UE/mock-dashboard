@@ -128,6 +128,11 @@ class DevelopmentPermissionProvisioningServiceTest {
         ))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("Provisioning requires");
+        assertThatThrownBy(() -> service.provisionUserManagerUpdate(
+            HOST, USER_ID, UUID.randomUUID(), ADMIN_ID, tempDirectory.resolve("manager-guarded.json")
+        ))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Provisioning requires");
         verify(dataSource, never()).getConnection();
 
         environment.setActiveProfiles("postgres", "development-auth");

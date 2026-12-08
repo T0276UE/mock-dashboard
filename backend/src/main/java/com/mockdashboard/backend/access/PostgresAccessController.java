@@ -25,19 +25,22 @@ public class PostgresAccessController {
     private final PermissionAuthorizationService permissionAuthorizationService;
     private final CustomerAssignmentWriteService customerAssignmentWriteService;
     private final UserRoleWriteService userRoleWriteService;
+    private final UserManagerWriteService userManagerWriteService;
 
     public PostgresAccessController(
         IdentityService identityService,
         AuthenticatedMarketplaceUserService authenticatedUserService,
         PermissionAuthorizationService permissionAuthorizationService,
         CustomerAssignmentWriteService customerAssignmentWriteService,
-        UserRoleWriteService userRoleWriteService
+        UserRoleWriteService userRoleWriteService,
+        UserManagerWriteService userManagerWriteService
     ) {
         this.identityService = identityService;
         this.authenticatedUserService = authenticatedUserService;
         this.permissionAuthorizationService = permissionAuthorizationService;
         this.customerAssignmentWriteService = customerAssignmentWriteService;
         this.userRoleWriteService = userRoleWriteService;
+        this.userManagerWriteService = userManagerWriteService;
     }
 
     @GetMapping("/api/v1/session/me")
@@ -94,10 +97,10 @@ public class PostgresAccessController {
         @RequestBody UpdateUserManagerRequest request,
         Authentication authentication
     ) {
-        return identityService.updateManager(
+        return userManagerWriteService.updateManager(
             userId,
             request.managerUserId(),
-            authenticatedUserService.requireCurrentUser(authentication).userId()
+            authentication
         );
     }
 }

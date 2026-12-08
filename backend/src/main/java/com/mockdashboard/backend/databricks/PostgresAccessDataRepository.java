@@ -12,6 +12,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 
 @Repository
 @Profile("postgres")
@@ -25,27 +27,63 @@ public class PostgresAccessDataRepository {
         this.objectMapper = objectMapper;
     }
 
-    public List<LocalVinAccessRecord> findLocalVinAccess(String vin, String customerId, int limit) {
+    public List<LocalVinAccessRecord> findLocalVinAccess(
+        String vin,
+        List<String> authorizedCustomerIds,
+        int limit
+    ) {
+        if (authorizedCustomerIds == null || authorizedCustomerIds.isEmpty()) {
+            return List.of();
+        }
         StringBuilder sql = new StringBuilder("""
             select vehicle_id, customer_id, pending_customer_id, test_vehicle, vin,
                    name, make, model, year, event_timestamp, uploader_user_id
             from local_vin_access
-            where 1=1
+            where customer_id in (
             """);
-        List<Object> args = new ArrayList<>();
+        List<String> customers = authorizedCustomerIds.stream().distinct().sorted().toList();
+        sql.append(String.join(", ", java.util.Collections.nCopies(customers.size(), "?")));
+        sql.append(")");
+        List<Object> args = new ArrayList<>(customers);
 
         if (vin != null && !vin.isBlank()) {
             sql.append(" and vin = ?");
             args.add(vin.trim());
         }
-        if (customerId != null && !customerId.isBlank()) {
-            sql.append(" and customer_id = ?");
-            args.add(customerId.trim());
-        }
 
         sql.append(" order by event_timestamp desc limit ?");
         args.add(limit);
         return jdbcTemplate.query(sql.toString(), this::mapRecord, args.toArray());
+    }
+
+    public void lockVehicleIdsForUpload(List<String> vehicleIds) {
+        vehicleIds.stream().distinct().sorted().forEach(vehicleId ->
+            jdbcTemplate.query(
+                "select pg_advisory_xact_lock(hashtextextended(?, 0))",
+                (resultSet, rowNum) -> resultSet.getLong(1),
+                vehicleId
+            )
+        );
+    }
+
+    public Map<String, String> findExistingCustomerIdsForUpdate(List<String> vehicleIds) {
+        if (vehicleIds == null || vehicleIds.isEmpty()) {
+            return Map.of();
+        }
+        List<String> ids = vehicleIds.stream().distinct().sorted().toList();
+        String placeholders = String.join(", ", java.util.Collections.nCopies(ids.size(), "?"));
+        Map<String, String> existingCustomers = new HashMap<>();
+        jdbcTemplate.query(
+            "select vehicle_id, customer_id from local_vin_access where vehicle_id in ("
+                + placeholders + ") order by vehicle_id for update",
+            resultSet -> {
+                while (resultSet.next()) {
+                    existingCustomers.put(resultSet.getString("vehicle_id"), resultSet.getString("customer_id"));
+                }
+            },
+            ids.toArray()
+        );
+        return Map.copyOf(existingCustomers);
     }
 
     public int insertLocalVinAccess(List<LocalVinAccessRecord> records) {

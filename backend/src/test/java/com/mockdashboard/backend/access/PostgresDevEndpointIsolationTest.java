@@ -45,9 +45,14 @@ class PostgresDevEndpointIsolationTest {
     @MockitoBean
     private UserRoleWriteService userRoleWriteService;
 
+    @MockitoBean
+    private UserManagerWriteService userManagerWriteService;
+
     @Test
     void developmentIdentitySelectionIsDeniedWithoutExplicitDevelopmentAuthProfile() throws Exception {
         mockMvc.perform(get("/api/v1/dev/users"))
+            .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/local-vin-access"))
             .andExpect(status().isUnauthorized());
         var tokenResponse = mockMvc.perform(get("/api/v1/security/csrf"))
             .andExpect(status().isOk())
@@ -70,6 +75,14 @@ class PostgresDevEndpointIsolationTest {
             .header("X-XSRF-TOKEN", token)
             .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
             .content("{\"role\":\"user\"}"))
+            .andExpect(status().isUnauthorized());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+            "/api/v1/users/{userId}/manager",
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1"
+            ).cookie(tokenResponse.getResponse().getCookie("XSRF-TOKEN"))
+            .header("X-XSRF-TOKEN", token)
+            .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+            .content("{\"managerUserId\":\"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2\"}"))
             .andExpect(status().isUnauthorized());
     }
 }

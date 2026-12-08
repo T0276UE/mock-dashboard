@@ -65,6 +65,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/users/*/customers").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/users/*/customers").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/users/*/role").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/users/*/manager").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/local-vin-access").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/local-vin-access").authenticated()
                         .requestMatchers(
                             "/api/v1/users/*/**",
                             "/api/v1/users/authorization/**",

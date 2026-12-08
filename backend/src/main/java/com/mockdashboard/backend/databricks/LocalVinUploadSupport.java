@@ -6,6 +6,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
+import java.util.HashSet;
+import java.util.Set;
 
 final class LocalVinUploadSupport {
 
@@ -20,10 +23,30 @@ final class LocalVinUploadSupport {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "No authenticated upload session.");
         }
 
-        String uploaderUserId = authentication.getName();
+        return normalizedRequest(request, authentication.getName());
+    }
+
+    static UploadLocalVinAccessRequest forAuthenticatedUser(
+        UploadLocalVinAccessRequest request,
+        UUID uploaderUserId
+    ) {
+        if (uploaderUserId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "No authenticated upload session.");
+        }
+        return normalizedRequest(request, uploaderUserId.toString());
+    }
+
+    private static UploadLocalVinAccessRequest normalizedRequest(
+        UploadLocalVinAccessRequest request,
+        String uploaderUserId
+    ) {
         List<LocalVinAccessRecord> records = request.records().stream()
             .map(record -> normalize(record, uploaderUserId))
             .toList();
+        Set<String> vehicleIds = new HashSet<>();
+        if (records.stream().anyMatch(record -> !vehicleIds.add(record.vehicleId()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Duplicate vehicleId values are not allowed.");
+        }
         return new UploadLocalVinAccessRequest(records);
     }
 

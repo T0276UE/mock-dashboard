@@ -220,6 +220,73 @@ paths:
                   type: string
         '404':
           description: User not found
+    put:
+      summary: Replace customer assignments for an authorized subordinate
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserCustomersRequest'
+      responses:
+        '200':
+          description: Updated customer IDs in the actor's current customer scope
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '400':
+          description: Invalid customer IDs
+        '401':
+          description: No authenticated Marketplace session
+        '403':
+          description: Missing permission or unauthorized customer/hierarchy scope
+        '409':
+          description: Customer assignments changed during authorization
+
+  /api/v1/users/{userId}/manager:
+    put:
+      summary: Update an authorized descendant's manager relationship
+      description: >
+        Development-auth only. Requires users:manager:update at the actor's
+        organization scope. Manager removal and root operations are denied.
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserManagerRequest'
+      responses:
+        '200':
+          description: Updated user summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevUserSummaryResponse'
+        '400':
+          description: Invalid user ID or request body
+        '401':
+          description: No authenticated Marketplace session
+        '403':
+          description: Missing permission or unauthorized hierarchy change
+        '409':
+          description: Current hierarchy snapshot is unavailable or stale
 
   /api/v1/customer-access/{userId}:
     get:
@@ -266,6 +333,9 @@ paths:
   /api/v1/local-vin-access:
     get:
       summary: Retrieve local VIN access rows
+      description: >
+        Development-auth only. Requires customer-scoped vehicles:read and
+        filters every query by the caller's authorized customer assignments.
       parameters:
         - in: query
           name: vin
@@ -291,8 +361,15 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/LocalVinAccessRecord'
+        '401':
+          description: No authenticated Marketplace session
+        '403':
+          description: No applicable customer-scoped vehicles:read permission
     post:
       summary: Upload local VIN access rows
+      description: >
+        Development-auth only. Requires vehicles:upload for every affected
+        customer, including both existing and proposed customer associations.
       requestBody:
         required: true
         content:
@@ -306,31 +383,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadLocalVinAccessResponse'
-    put:
-      summary: Replace customer access list for a user
-      parameters:
-        - in: path
-          name: userId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateUserCustomersRequest'
-      responses:
-        '200':
-          description: Updated customer IDs
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: string
-        '404':
-          description: User not found
+        '400':
+          description: Invalid VIN upload batch
+        '401':
+          description: No authenticated Marketplace session
+        '403':
+          description: Missing permission or unauthorized customer scope
 
   /api/v1/dev/users:
     get:
@@ -586,6 +644,14 @@ components:
           items:
             type: string
       required: [customerIds]
+
+    UpdateUserManagerRequest:
+      type: object
+      properties:
+        managerUserId:
+          type: string
+          format: uuid
+      required: [managerUserId]
 
     CustomerAccessRecord:
       type: object

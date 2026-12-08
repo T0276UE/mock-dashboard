@@ -13,24 +13,25 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
-@Profile("postgres")
+@Profile("postgres & development-auth & !production")
 @RequestMapping("/api/v1/local-vin-access")
 public class PostgresAccessDataController {
 
-    private final PostgresAccessDataRepository repository;
+    private final PostgresLocalVinAccessService localVinAccessService;
 
-    public PostgresAccessDataController(PostgresAccessDataRepository repository) {
-        this.repository = repository;
+    public PostgresAccessDataController(PostgresLocalVinAccessService localVinAccessService) {
+        this.localVinAccessService = localVinAccessService;
     }
 
     @GetMapping
     public List<LocalVinAccessRecord> getLocalVinAccess(
         @RequestParam(required = false) String vin,
         @RequestParam(required = false) String customerId,
-        @RequestParam(required = false) Integer limit
+        @RequestParam(required = false) Integer limit,
+        Authentication authentication
     ) {
         int normalizedLimit = limit == null ? 100 : Math.min(Math.max(limit, 1), 1000);
-        return repository.findLocalVinAccess(vin, customerId, normalizedLimit);
+        return localVinAccessService.findLocalVinAccess(vin, customerId, normalizedLimit, authentication);
     }
 
     @PostMapping
@@ -38,7 +39,6 @@ public class PostgresAccessDataController {
         @Valid @RequestBody UploadLocalVinAccessRequest request,
         Authentication authentication
     ) {
-        UploadLocalVinAccessRequest normalized = LocalVinUploadSupport.forAuthenticatedUser(request, authentication);
-        return new UploadLocalVinAccessResponse(repository.insertLocalVinAccess(normalized.records()));
+        return localVinAccessService.uploadLocalVinAccess(request, authentication);
     }
 }

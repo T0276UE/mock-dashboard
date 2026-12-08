@@ -4,6 +4,8 @@ import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUser;
 import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
 import com.mockdashboard.backend.identity.DbAppUser;
 import com.mockdashboard.backend.identity.IdentityService;
+import com.mockdashboard.backend.databricks.CustomerCatalog;
+import com.mockdashboard.backend.authorization.model.EffectivePermission;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -12,6 +14,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 import java.util.Map;
+import java.util.Set;
+import java.util.Locale;
 
 @Service
 @Profile("postgres")
@@ -20,6 +24,7 @@ public class PermissionAuthorizationService {
     private static final Map<String, String> DEVELOPMENT_SCOPE_POLICIES = Map.ofEntries(
         Map.entry("users:read", "organization"),
         Map.entry("users:role:update", "organization"),
+        Map.entry("users:manager:update", "organization"),
         Map.entry("customer-access:read", "organization"),
         Map.entry("customer-access:update", "organization"),
         Map.entry("customers:read", "customer"),
@@ -253,6 +258,39 @@ public class PermissionAuthorizationService {
         try {
             target = requireSameOrganizationTarget(authentication, targetUserId);
         } catch (ResponseStatusException exception) {
+            if (exception.getStatusCode().value() == HttpStatus.UNAUTHORIZED.value()
+                || exception.getStatusCode().value() == HttpStatus.FORBIDDEN.value()) {
+                throw forbidden();
+            }
+            throw exception;
+        }
+        ManagementRelationship relationship = userHierarchyService.relationship(actor.userId(), targetUserId);
+        if (relationship != ManagementRelationship.DIRECT_REPORT
+            && relationship != ManagementRelationship.TRANSITIVE_DESCENDANT) {
+            throw forbidden();
+        }
+        return target;
+    }
+
+    public DbAppUser requireUserManagerUpdateTarget(
+        Authentication authentication,
+        UUID targetUserId
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        requirePermission(
+            actor,
+            "users:manager:update",
+            "organization",
+            actor.organizationId().toString()
+        );
+        if (targetUserId == null || actor.userId().equals(targetUserId)) {
+            throw forbidden();
+        }
+
+        DbAppUser target;
+        try {
+            target = requireSameOrganizationTarget(authentication, targetUserId);
+        } catch (ResponseStatusException exception) {
             if (exception.getStatusCode().value() == HttpStatus.UNAUTHORIZED.value()) {
                 throw forbidden();
             }
@@ -264,6 +302,29 @@ public class PermissionAuthorizationService {
             throw forbidden();
         }
         return target;
+    }
+
+    public Set<String> authorizedCustomerIds(
+        Authentication authentication,
+        String permissionCode
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        if (!"customer".equals(DEVELOPMENT_SCOPE_POLICIES.get(permissionCode))) {
+            throw forbidden();
+        }
+        Set<String> assignedCustomerIds = identityService.getCustomerAccess(actor.userId().toString()).stream()
+            .filter(customerId -> customerId != null && !customerId.isBlank())
+            .map(customerId -> customerId.trim().toUpperCase(Locale.ROOT))
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return permissionsResolver.resolve(actor.userId()).permissions().stream()
+            .filter(permission -> permissionCode.equals(permission.permissionCode()))
+            .filter(permission -> "customer".equals(permission.scopeType()))
+            .map(EffectivePermission::scopeId)
+            .filter(scopeId -> scopeId != null && !scopeId.isBlank())
+            .map(scopeId -> scopeId.trim().toUpperCase(Locale.ROOT))
+            .filter(assignedCustomerIds::contains)
+            .filter(CustomerCatalog::containsCustomerId)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     public AuthenticatedMarketplaceUser requireCustomerPermission(

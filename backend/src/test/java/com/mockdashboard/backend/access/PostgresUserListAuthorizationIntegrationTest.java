@@ -11,6 +11,10 @@ import com.mockdashboard.backend.identity.DevSessionController;
 import com.mockdashboard.backend.identity.DevSessionResponse;
 import com.mockdashboard.backend.identity.DevUserSummaryResponse;
 import com.mockdashboard.backend.identity.IdentityService;
+import com.mockdashboard.backend.databricks.PostgresAccessDataController;
+import com.mockdashboard.backend.databricks.PostgresLocalVinAccessService;
+import com.mockdashboard.backend.databricks.UploadLocalVinAccessRequest;
+import com.mockdashboard.backend.databricks.UploadLocalVinAccessResponse;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +47,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = {
     PostgresAccessController.class,
+    PostgresAccessDataController.class,
     DevSessionController.class,
     CsrfTokenController.class
 })
@@ -70,6 +75,12 @@ class PostgresUserListAuthorizationIntegrationTest {
 
     @MockitoBean
     private UserRoleWriteService userRoleWriteService;
+
+    @MockitoBean
+    private UserManagerWriteService userManagerWriteService;
+
+    @MockitoBean
+    private PostgresLocalVinAccessService localVinAccessService;
 
     @MockitoBean
     private EffectivePermissionsResolver permissionsResolver;
@@ -101,10 +112,63 @@ class PostgresUserListAuthorizationIntegrationTest {
     }
 
     @Test
+    void managerAndVinWritesRequireAuthenticatedSessionAndCsrf() throws Exception {
+        MockHttpSession session = establishAdminSession();
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                "/api/v1/users/{userId}/manager", USER_ID)
+                .session(session)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"managerUserId\":\"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2\"}"))
+            .andExpect(status().isForbidden());
+
+        MvcResult tokenResponse = mockMvc.perform(get("/api/v1/security/csrf").session(session))
+            .andExpect(status().isOk())
+            .andReturn();
+        String token = com.jayway.jsonpath.JsonPath.read(
+            tokenResponse.getResponse().getContentAsString(), "$.token"
+        );
+        Cookie cookie = tokenResponse.getResponse().getCookie("XSRF-TOKEN");
+        when(userManagerWriteService.updateManager(
+            eq(USER_ID.toString()),
+            eq(UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2")),
+            org.mockito.ArgumentMatchers.any()
+        )).thenReturn(new DevUserSummaryResponse(
+            USER_ID, ORGANIZATION_ID, "Alex User", "alex@example.test", "active", "user",
+            List.of(), "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2", List.of()
+        ));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                "/api/v1/users/{userId}/manager", USER_ID)
+                .session(session)
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"managerUserId\":\"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2\"}"))
+            .andExpect(status().isOk());
+
+        when(localVinAccessService.uploadLocalVinAccess(
+            org.mockito.ArgumentMatchers.any(UploadLocalVinAccessRequest.class),
+            org.mockito.ArgumentMatchers.any()
+        )).thenReturn(new UploadLocalVinAccessResponse(1));
+        String body = """
+            {"records":[{"vehicleId":"LV-1","customerId":"CUST-000124","vin":"1HGCM82633A764219"}]}
+            """;
+        mockMvc.perform(post("/api/v1/local-vin-access")
+                .session(session)
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.insertedCount").value(1));
+    }
+
+    @Test
     void missingAuthenticationGets401() throws Exception {
         mockMvc.perform(get("/api/v1/users"))
             .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/users/{userId}/customers", USER_ID))
+            .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/local-vin-access"))
             .andExpect(status().isUnauthorized());
         MvcResult unauthenticatedToken = mockMvc.perform(get("/api/v1/security/csrf"))
             .andExpect(status().isOk())
@@ -314,7 +378,7 @@ class PostgresUserListAuthorizationIntegrationTest {
     }
 
     @Test
-    void roleUpdateRouteIsExplicitWhileManagerAndVinMutationsRemainDenied() throws Exception {
+    void protectedMutationRoutesRequireCsrfAndDelegateAuthorization() throws Exception {
         MockHttpSession session = establishAdminSession();
         MvcResult tokenResponse = mockMvc.perform(get("/api/v1/security/csrf"))
             .andExpect(status().isOk())
@@ -361,6 +425,13 @@ class PostgresUserListAuthorizationIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.role").value("user"));
 
+        when(userManagerWriteService.updateManager(
+            eq(USER_ID.toString()),
+            org.mockito.ArgumentMatchers.isNull(),
+            org.mockito.ArgumentMatchers.any()
+        )).thenThrow(new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.FORBIDDEN
+        ));
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
                 "/api/v1/users/{userId}/manager", USER_ID)
                 .session(session)
@@ -369,23 +440,26 @@ class PostgresUserListAuthorizationIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"managerUserId\":null}"))
             .andExpect(status().isForbidden());
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+        when(localVinAccessService.uploadLocalVinAccess(
+            org.mockito.ArgumentMatchers.any(UploadLocalVinAccessRequest.class),
+            org.mockito.ArgumentMatchers.any()
+        )).thenThrow(new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.FORBIDDEN
+        ));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
                 "/api/v1/local-vin-access")
                 .session(session)
                 .cookie(cookie)
                 .header("X-XSRF-TOKEN", token)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{}"))
+                .content("""
+                    {"records":[{"vehicleId":"LV-1","customerId":"CUST-000124","vin":"1HGCM82633A764219"}]}
+                    """))
             .andExpect(status().isForbidden());
 
         verify(userRoleWriteService).updateRole(
             eq(targetId.toString()),
             eq("user"),
-            org.mockito.ArgumentMatchers.any()
-        );
-        verify(identityService, never()).updateManager(
-            org.mockito.ArgumentMatchers.anyString(),
-            org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any()
         );
     }

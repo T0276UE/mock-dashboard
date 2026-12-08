@@ -5,6 +5,8 @@ import com.mockdashboard.backend.identity.DbAppUser;
 import com.mockdashboard.backend.identity.IdentityService;
 import com.mockdashboard.backend.identity.MarketplaceUserPrincipal;
 import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUser;
+import com.mockdashboard.backend.authorization.model.EffectivePermission;
+import com.mockdashboard.backend.authorization.model.EffectivePermissionSet;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -148,6 +150,59 @@ class PermissionAuthorizationServiceTest {
             "CUSTOMER-2"
         ));
         verify(resolver, never()).hasPermission(USER_ID, "vehicles:read", "customer", "CUSTOMER-2");
+    }
+
+    @Test
+    void managerUpdateRequiresItsOrganizationScopedActionPermissionAndDescendantTarget() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId, ORGANIZATION_ID, "Target", null, "ACTIVE"
+        ));
+        when(hierarchyService.relationship(USER_ID, targetId))
+            .thenReturn(ManagementRelationship.DIRECT_REPORT);
+        when(resolver.hasPermission(
+            USER_ID, "users:manager:update", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+
+        assertEquals(
+            targetId,
+            authorizationService.requireUserManagerUpdateTarget(
+                authentication(USER_ID, true),
+                targetId
+            ).id()
+        );
+        verify(resolver).hasPermission(
+            USER_ID, "users:manager:update", "organization", ORGANIZATION_ID.toString()
+        );
+
+        UUID foreignTargetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb3");
+        when(identityService.requireUserById(foreignTargetId.toString())).thenReturn(new DbAppUser(
+            foreignTargetId, OTHER_ORGANIZATION_ID, "Foreign", null, "ACTIVE"
+        ));
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireUserManagerUpdateTarget(
+                authentication(USER_ID, false), foreignTargetId
+            )
+        ).getStatusCode());
+    }
+
+    @Test
+    void authorizedCustomerScopesAreIntersectedWithCurrentAssignmentsAndCatalog() {
+        when(identityService.getCustomerAccess(USER_ID.toString()))
+            .thenReturn(List.of("CUST-000124"));
+        when(resolver.resolve(USER_ID)).thenReturn(new EffectivePermissionSet(USER_ID, 3L, List.of(
+            new EffectivePermission("vehicles:read", "customer", "CUST-000124"),
+            new EffectivePermission("vehicles:read", "customer", "CUST-000208"),
+            new EffectivePermission("vehicles:read", "global", null),
+            new EffectivePermission("customers:read", "customer", "CUST-000124")
+        )));
+
+        assertEquals(
+            java.util.Set.of("CUST-000124"),
+            authorizationService.authorizedCustomerIds(
+                authentication(USER_ID, false), "vehicles:read"
+            )
+        );
     }
 
     @Test

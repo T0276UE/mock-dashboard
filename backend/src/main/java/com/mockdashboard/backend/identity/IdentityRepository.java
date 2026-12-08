@@ -162,12 +162,37 @@ public class IdentityRepository {
         );
     }
 
+    public void lockHierarchyMutationUsers(List<UUID> userIds) {
+        List<UUID> orderedIds = userIds.stream().distinct().sorted().toList();
+        if (orderedIds.isEmpty()) {
+            return;
+        }
+        String placeholders = String.join(", ", java.util.Collections.nCopies(orderedIds.size(), "?"));
+        jdbcTemplate.query(
+            "select id from app_user where id in (" + placeholders + ") order by id for update",
+            (resultSet, rowNum) -> resultSet.getObject("id", UUID.class),
+            orderedIds.toArray()
+        );
+    }
+
     public void lockManagementTreeHead(UUID organizationId) {
         jdbcTemplate.query("""
             select tree_id
             from management_tree_head
             where organization_id = ?
             for share
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("tree_id", UUID.class),
+            organizationId
+        );
+    }
+
+    public void lockManagementTreeHeadForUpdate(UUID organizationId) {
+        jdbcTemplate.query("""
+            select tree_id
+            from management_tree_head
+            where organization_id = ?
+            for update
             """,
             (resultSet, rowNum) -> resultSet.getObject("tree_id", UUID.class),
             organizationId

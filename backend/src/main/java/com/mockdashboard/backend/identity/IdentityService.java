@@ -18,7 +18,6 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -240,58 +239,34 @@ public class IdentityService {
         return toUserSummary(updated, loadManagerByUser(updated.organizationId()).get(userId));
     }
 
-    public DevUserSummaryResponse updateManager(String userId, UUID managerUserId, UUID actorUserId) {
-        requireAdmin(actorUserId);
-        UUID parsedUserId = parseUserId(userId);
-        DbAppUser target = requireUserById(userId);
-
-        if (parsedUserId.equals(managerUserId)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A user cannot manage themselves.");
-        }
-
-        if (managerUserId != null) {
-            DbAppUser manager = requireUserById(managerUserId.toString());
-            if (!target.organizationId().equals(manager.organizationId())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Manager must belong to the same organization.");
-            }
-        }
-
-        ManagementTreeHead head = identityRepository.findTreeHeadByOrganizationId(target.organizationId())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No management tree configured for organization."));
+    public DevUserSummaryResponse publishManagerChange(
+        UUID organizationId,
+        UUID targetUserId,
+        UUID managerUserId,
+        UUID actorUserId
+    ) {
+        ManagementTreeHead head = identityRepository.findTreeHeadByOrganizationId(organizationId)
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "The management hierarchy is unavailable."
+            ));
         ManagementTreeSnapshot snapshot = identityRepository.findTreeSnapshot(head.treeId(), head.currentVersion())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Management tree snapshot not found."));
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "The current management hierarchy is unavailable."
+            ));
 
         Map<UUID, UUID> managerByUser = parseManagerByUser(snapshot.structureJson());
-        if (Objects.equals(managerByUser.get(parsedUserId), managerUserId)) {
-            return toUserSummary(requireUserProfile(parsedUserId), managerUserId);
-        }
-
-        identityRepository.findActiveUserProfiles().stream()
-            .filter(profile -> target.organizationId().equals(profile.organizationId()))
-            .forEach(profile -> managerByUser.putIfAbsent(profile.id(), null));
-        managerByUser.put(parsedUserId, managerUserId);
-
-        // Walking from the changed node detects assigning it beneath one of its descendants.
-        buildPathToRoot(parsedUserId, managerByUser);
-
-        String structureJson = replaceManagerMap(snapshot.structureJson(), managerByUser);
+        managerByUser.put(targetUserId, managerUserId);
         identityRepository.publishManagementTreeSnapshot(
             head.treeId(),
             head.currentVersion(),
-            structureJson,
+            replaceManagerMap(snapshot.structureJson(), managerByUser),
             snapshot.schemaVersion(),
             actorUserId,
-            "Reassigned manager for user " + parsedUserId
+            "Reassigned manager for user " + targetUserId
         );
-
-        return toUserSummary(requireUserProfile(parsedUserId), managerUserId);
-    }
-
-    public void requireAdmin(UUID userId) {
-        DbUserProfile profile = requireUserProfile(userId);
-        if (!"admin".equals(normalizeRole(profile.role()))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator role required.");
-        }
+        return buildRoleUpdateSummary(targetUserId);
     }
 
     public DbUserProfile requireUserProfile(UUID userId) {
