@@ -23,15 +23,21 @@ public class PostgresAccessController {
     private final IdentityService identityService;
     private final AuthenticatedMarketplaceUserService authenticatedUserService;
     private final PermissionAuthorizationService permissionAuthorizationService;
+    private final CustomerAssignmentWriteService customerAssignmentWriteService;
+    private final UserRoleWriteService userRoleWriteService;
 
     public PostgresAccessController(
         IdentityService identityService,
         AuthenticatedMarketplaceUserService authenticatedUserService,
-        PermissionAuthorizationService permissionAuthorizationService
+        PermissionAuthorizationService permissionAuthorizationService,
+        CustomerAssignmentWriteService customerAssignmentWriteService,
+        UserRoleWriteService userRoleWriteService
     ) {
         this.identityService = identityService;
         this.authenticatedUserService = authenticatedUserService;
         this.permissionAuthorizationService = permissionAuthorizationService;
+        this.customerAssignmentWriteService = customerAssignmentWriteService;
+        this.userRoleWriteService = userRoleWriteService;
     }
 
     @GetMapping("/api/v1/session/me")
@@ -66,11 +72,7 @@ public class PostgresAccessController {
         @Valid @RequestBody UpdateUserCustomersRequest request,
         Authentication authentication
     ) {
-        return identityService.replaceCustomerAccess(
-            userId,
-            request.customerIds(),
-            authenticatedUserService.requireCurrentUser(authentication).userId()
-        );
+        return customerAssignmentWriteService.replaceCustomerAssignments(userId, request.customerIds(), authentication);
     }
 
     @PutMapping("/api/v1/users/{userId}/role")
@@ -79,10 +81,10 @@ public class PostgresAccessController {
         @Valid @RequestBody UpdateUserRoleRequest request,
         Authentication authentication
     ) {
-        return identityService.updateRole(
+        return userRoleWriteService.updateRole(
             userId,
             request.role(),
-            authenticatedUserService.requireCurrentUser(authentication).userId()
+            authentication
         );
     }
 

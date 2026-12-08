@@ -78,6 +78,50 @@ class PostgresEffectivePermissionsResolverTest {
     }
 
     @Test
+    void customerAssignmentWritePermissionMustBeActiveUnexpiredAndUnrevoked() {
+        when(repository.findDirectGrants(USER_ID)).thenReturn(List.of(
+            grant(1, "customer-access:update", "organization", ORGANIZATION_ID.toString(),
+                null, null, true, true),
+            grant(2, "customer-access:update", "organization", ORGANIZATION_ID.toString(),
+                NOW.minusSeconds(1), null, true, true),
+            grant(3, "customer-access:update", "organization", ORGANIZATION_ID.toString(),
+                null, NOW.minusSeconds(1), true, true)
+        ));
+
+        assertThat(resolver.hasPermission(
+            USER_ID, "customer-access:update", "organization", ORGANIZATION_ID.toString()
+        )).isTrue();
+
+        when(repository.findDirectGrants(USER_ID)).thenReturn(List.of(
+            grant(2, "customer-access:update", "organization", ORGANIZATION_ID.toString(),
+                NOW.minusSeconds(1), null, true, true),
+            grant(3, "customer-access:update", "organization", ORGANIZATION_ID.toString(),
+                null, NOW.minusSeconds(1), true, true)
+        ));
+        assertThat(resolver.hasPermission(
+            USER_ID, "customer-access:update", "organization", ORGANIZATION_ID.toString()
+        )).isFalse();
+    }
+
+    @Test
+    void userRoleUpdateGrantIsDeniedWhenExpiredRevokedOrWronglyScoped() {
+        when(repository.findDirectGrants(USER_ID)).thenReturn(List.of(
+            grant(1, "users:role:update", "organization", ORGANIZATION_ID.toString(),
+                NOW.minusSeconds(1), null, true, true),
+            grant(2, "users:role:update", "organization", ORGANIZATION_ID.toString(),
+                null, NOW.minusSeconds(1), true, true),
+            grant(3, "users:role:update", "organization", UUID.randomUUID().toString(),
+                null, null, true, true),
+            grant(4, "users:role:update", "global", null,
+                null, null, true, true)
+        ));
+
+        assertThat(resolver.hasPermission(
+            USER_ID, "users:role:update", "organization", ORGANIZATION_ID.toString()
+        )).isFalse();
+    }
+
+    @Test
     void returnsEmptySetForAdminWithoutDirectGrants() {
         when(repository.findDirectGrants(USER_ID)).thenReturn(List.of());
 

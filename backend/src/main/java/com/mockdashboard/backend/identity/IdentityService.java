@@ -235,22 +235,9 @@ public class IdentityService {
         return identityRepository.findUserStatuses(organizationId);
     }
 
-    public List<String> replaceCustomerAccess(String userId, List<String> customerIds, UUID actorUserId) {
-        requireAdmin(actorUserId);
-        UUID parsedUserId = parseUserId(userId);
-        requireUserById(userId);
-        return identityRepository.replaceCustomerAccessForUser(parsedUserId, customerIds, actorUserId);
-    }
-
-    public DevUserSummaryResponse updateRole(String userId, String requestedRole, UUID actorUserId) {
-        requireAdmin(actorUserId);
-        UUID parsedUserId = parseUserId(userId);
-        requireUserById(userId);
-
-        String role = normalizeRole(requestedRole);
-        identityRepository.updateUserRole(parsedUserId, role);
-        DbUserProfile updated = requireUserProfile(parsedUserId);
-        return toUserSummary(updated, loadManagerByUser(updated.organizationId()).get(parsedUserId));
+    public DevUserSummaryResponse buildRoleUpdateSummary(UUID userId) {
+        DbUserProfile updated = requireUserProfile(userId);
+        return toUserSummary(updated, loadManagerByUser(updated.organizationId()).get(userId));
     }
 
     public DevUserSummaryResponse updateManager(String userId, UUID managerUserId, UUID actorUserId) {

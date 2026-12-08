@@ -6,7 +6,6 @@ import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
@@ -149,6 +148,55 @@ public class IdentityRepository {
         );
     }
 
+    public void lockCustomerAssignmentUsers(UUID actorUserId, UUID targetUserId) {
+        jdbcTemplate.query("""
+            select id
+            from app_user
+            where id in (?, ?)
+            order by id
+            for update
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("id", UUID.class),
+            actorUserId,
+            targetUserId
+        );
+    }
+
+    public void lockManagementTreeHead(UUID organizationId) {
+        jdbcTemplate.query("""
+            select tree_id
+            from management_tree_head
+            where organization_id = ?
+            for share
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("tree_id", UUID.class),
+            organizationId
+        );
+    }
+
+    public void lockUserRoleMutationRows(UUID actorUserId, UUID targetUserId) {
+        jdbcTemplate.query("""
+            select id
+            from app_user
+            where id in (?, ?)
+            order by id
+            for update
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("id", UUID.class),
+            actorUserId,
+            targetUserId
+        );
+        jdbcTemplate.query("""
+            select userid
+            from user_roles
+            where userid = ?
+            for update
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("userid", UUID.class),
+            targetUserId
+        );
+    }
+
     public boolean hasCustomerAssignment(UUID userId, String customerId) {
         Boolean assigned = jdbcTemplate.queryForObject("""
             select exists (
@@ -162,19 +210,36 @@ public class IdentityRepository {
 
     @Transactional
     public List<String> replaceCustomerAccessForUser(UUID userId, List<String> customerIds, UUID grantedBy) {
-        jdbcTemplate.update("delete from customer_access where user_id = ?", userId);
+        jdbcTemplate.query(
+            "select id from app_user where id = ? for update",
+            (resultSet, rowNum) -> resultSet.getObject("id", UUID.class),
+            userId
+        );
+        Set<String> requestedIds = customerIds.stream()
+            .filter(customerId -> customerId != null && !customerId.isBlank())
+            .map(String::trim)
+            .collect(java.util.stream.Collectors.toSet());
+        Set<String> currentIds = Set.copyOf(findCustomerIdsForUser(userId));
 
-        List<Object[]> rows = new ArrayList<>();
-        for (String customerId : customerIds) {
-            if (customerId != null && !customerId.isBlank()) {
-                rows.add(new Object[] { userId, customerId.trim(), grantedBy });
-            }
+        List<Object[]> removals = currentIds.stream()
+            .filter(customerId -> !requestedIds.contains(customerId))
+            .map(customerId -> new Object[] { userId, customerId })
+            .toList();
+        if (!removals.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                "delete from customer_access where user_id = ? and customer_id = ?",
+                removals
+            );
         }
 
-        if (!rows.isEmpty()) {
+        List<Object[]> additions = requestedIds.stream()
+            .filter(customerId -> !currentIds.contains(customerId))
+            .map(customerId -> new Object[] { userId, customerId, grantedBy })
+            .toList();
+        if (!additions.isEmpty()) {
             jdbcTemplate.batchUpdate(
                 "insert into customer_access (user_id, customer_id, granted_by) values (?, ?, ?)",
-                rows
+                additions
             );
         }
 

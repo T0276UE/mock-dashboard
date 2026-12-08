@@ -131,6 +131,18 @@ public class PermissionGrantRepository {
         return versions.isEmpty() ? 0L : versions.get(0);
     }
 
+    public void lockStateForAuthorization(UUID userId) {
+        jdbcTemplate.query("""
+            select user_id
+            from user_permission_state
+            where user_id = ?
+            for share
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("user_id", UUID.class),
+            userId
+        );
+    }
+
     @Transactional
     long grant(
         UUID userId,

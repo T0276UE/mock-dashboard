@@ -234,6 +234,168 @@ class PermissionAuthorizationServiceTest {
     }
 
     @Test
+    void customerAssignmentWriteRequiresItsOwnPermissionAndRejectsRoleOrReadPermission() {
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireCustomerAssignmentWriteTarget(
+                authentication(USER_ID, true),
+                UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2")
+            )
+        ).getStatusCode());
+
+        verify(resolver).hasPermission(
+            USER_ID, "customer-access:update", "organization", ORGANIZATION_ID.toString()
+        );
+        verify(resolver, never()).hasPermission(
+            USER_ID, "customer-access:read", "organization", ORGANIZATION_ID.toString()
+        );
+        verify(identityService, never()).requireUserById("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+    }
+
+    @Test
+    void customerAssignmentWriteAllowsOnlyDirectOrTransitiveDescendants() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(resolver.hasPermission(
+            USER_ID, "customer-access:update", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId, ORGANIZATION_ID, "Target", null, "ACTIVE"
+        ));
+
+        when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(ManagementRelationship.DIRECT_REPORT);
+        assertEquals(targetId, authorizationService.requireCustomerAssignmentWriteTarget(
+            authentication(USER_ID, true), targetId
+        ).id());
+        when(hierarchyService.relationship(USER_ID, targetId))
+            .thenReturn(ManagementRelationship.TRANSITIVE_DESCENDANT);
+        assertEquals(targetId, authorizationService.requireCustomerAssignmentWriteTarget(
+            authentication(USER_ID, false), targetId
+        ).id());
+
+        for (ManagementRelationship relationship : List.of(
+            ManagementRelationship.UNRELATED,
+            ManagementRelationship.CROSS_ORGANIZATION,
+            ManagementRelationship.MISSING_HIERARCHY,
+            ManagementRelationship.INVALID_HIERARCHY,
+            ManagementRelationship.SELF
+        )) {
+            when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(relationship);
+            assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+                authorizationService.requireCustomerAssignmentWriteTarget(
+                    authentication(USER_ID, false), targetId
+                )
+            ).getStatusCode());
+        }
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireCustomerAssignmentWriteTarget(
+                authentication(USER_ID, false), USER_ID
+            )
+        ).getStatusCode());
+    }
+
+    @Test
+    void customerAssignmentWriteRejectsInactiveAndCrossOrganizationTargets() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(resolver.hasPermission(
+            USER_ID, "customer-access:update", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+        when(identityService.requireUserById(targetId.toString())).thenThrow(
+            new ResponseStatusException(HttpStatus.FORBIDDEN, "User profile is inactive.")
+        );
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireCustomerAssignmentWriteTarget(authentication(USER_ID, false), targetId)
+        ).getStatusCode());
+
+        org.mockito.Mockito.doReturn(new DbAppUser(
+            targetId, OTHER_ORGANIZATION_ID, "Other organization user", null, "ACTIVE"
+        )).when(identityService).requireUserById(targetId.toString());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireCustomerAssignmentWriteTarget(authentication(USER_ID, false), targetId)
+        ).getStatusCode());
+    }
+
+    @Test
+    void userRoleUpdateRequiresItsDedicatedPermissionNotRoleReadOrCustomerPermissions() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireUserRoleUpdateTarget(authentication(USER_ID, true), targetId)
+        ).getStatusCode());
+
+        verify(resolver).hasPermission(
+            USER_ID, "users:role:update", "organization", ORGANIZATION_ID.toString()
+        );
+        verify(resolver, never()).hasPermission(
+            USER_ID, "users:read", "organization", ORGANIZATION_ID.toString()
+        );
+        verify(resolver, never()).hasPermission(
+            USER_ID, "customer-access:update", "organization", ORGANIZATION_ID.toString()
+        );
+        verify(identityService, never()).requireUserById(targetId.toString());
+    }
+
+    @Test
+    void userRoleUpdateRequiresActiveSameOrganizationDescendantAndRejectsSelf() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(resolver.hasPermission(
+            USER_ID, "users:role:update", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+        when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(
+            targetId, ORGANIZATION_ID, "Target", null, "ACTIVE"
+        ));
+
+        when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(ManagementRelationship.DIRECT_REPORT);
+        assertEquals(targetId, authorizationService.requireUserRoleUpdateTarget(
+            authentication(USER_ID, true), targetId
+        ).id());
+        when(hierarchyService.relationship(USER_ID, targetId))
+            .thenReturn(ManagementRelationship.TRANSITIVE_DESCENDANT);
+        assertEquals(targetId, authorizationService.requireUserRoleUpdateTarget(
+            authentication(USER_ID, false), targetId
+        ).id());
+
+        for (ManagementRelationship relationship : List.of(
+            ManagementRelationship.SELF,
+            ManagementRelationship.UNRELATED,
+            ManagementRelationship.CROSS_ORGANIZATION,
+            ManagementRelationship.MISSING_HIERARCHY,
+            ManagementRelationship.INVALID_HIERARCHY
+        )) {
+            when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(relationship);
+            assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+                authorizationService.requireUserRoleUpdateTarget(authentication(USER_ID, false), targetId)
+            ).getStatusCode());
+        }
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireUserRoleUpdateTarget(authentication(USER_ID, false), USER_ID)
+        ).getStatusCode());
+    }
+
+    @Test
+    void userRoleUpdateRejectsInactiveAndCrossOrganizationTarget() {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(resolver.hasPermission(
+            USER_ID, "users:role:update", "organization", ORGANIZATION_ID.toString()
+        )).thenReturn(true);
+        when(identityService.requireUserById(targetId.toString())).thenThrow(
+            new ResponseStatusException(HttpStatus.FORBIDDEN, "User profile is inactive.")
+        );
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireUserRoleUpdateTarget(authentication(USER_ID, false), targetId)
+        ).getStatusCode());
+
+        org.mockito.Mockito.doReturn(new DbAppUser(
+            targetId, OTHER_ORGANIZATION_ID, "Other organization user", null, "ACTIVE"
+        )).when(identityService).requireUserById(targetId.toString());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () ->
+            authorizationService.requireUserRoleUpdateTarget(authentication(USER_ID, false), targetId)
+        ).getStatusCode());
+    }
+
+    @Test
     void visibilityCanEnforceDirectOrTransitiveRelationshipBoundaries() {
         UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
         when(identityService.requireUserById(targetId.toString())).thenReturn(new DbAppUser(

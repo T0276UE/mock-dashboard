@@ -72,9 +72,12 @@ public class DevelopmentPermissionProvisioningRunner implements ApplicationRunne
             );
             case "provision" -> provision(expectedHost);
             case "provision-user-visibility" -> provisionUserVisibility(expectedHost);
+            case "provision-customer-assignment-write" -> provisionCustomerAssignmentWrite(expectedHost);
+            case "provision-user-role-update" -> provisionUserRoleUpdate(expectedHost);
             case "cleanup" -> cleanup(expectedHost);
             default -> throw new IllegalArgumentException(
-                "Provisioning action must be inspect, provision, provision-user-visibility, or cleanup."
+                "Provisioning action must be inspect, provision, provision-user-visibility, "
+                    + "provision-customer-assignment-write, provision-user-role-update, or cleanup."
             );
         }
         SpringApplication.exit(applicationContext);
@@ -130,6 +133,42 @@ public class DevelopmentPermissionProvisioningRunner implements ApplicationRunne
         );
         System.out.printf(
             "Provisioned only users:read and customer-access:read for manager=%s at organization scope; snapshot-id=%s%n",
+            snapshot.managerUserId(), snapshotId
+        );
+        logCreatedGrants(snapshot);
+    }
+
+    private void provisionCustomerAssignmentWrite(String expectedHost) throws IOException {
+        UUID snapshotId = UUID.randomUUID();
+        Path snapshotPath = snapshotPath(snapshotId);
+        System.out.printf("Preparing recovery snapshot-id=%s%n", snapshotId);
+        DevelopmentProvisioningSnapshot snapshot = provisioningService.provisionCustomerAssignmentWrite(
+            expectedHost,
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.manager-user-id")),
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.subordinate-user-id")),
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.administrator-user-id")),
+            snapshotPath
+        );
+        System.out.printf(
+            "Provisioned customer-access:update at organization scope for manager=%s; snapshot-id=%s%n",
+            snapshot.managerUserId(), snapshotId
+        );
+        logCreatedGrants(snapshot);
+    }
+
+    private void provisionUserRoleUpdate(String expectedHost) throws IOException {
+        UUID snapshotId = UUID.randomUUID();
+        Path snapshotPath = snapshotPath(snapshotId);
+        System.out.printf("Preparing recovery snapshot-id=%s%n", snapshotId);
+        DevelopmentProvisioningSnapshot snapshot = provisioningService.provisionUserRoleUpdate(
+            expectedHost,
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.manager-user-id")),
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.subordinate-user-id")),
+            UUID.fromString(environment.getRequiredProperty("authorization.development-provisioning.administrator-user-id")),
+            snapshotPath
+        );
+        System.out.printf(
+            "Provisioned users:role:update at organization scope for manager=%s; snapshot-id=%s%n",
             snapshot.managerUserId(), snapshotId
         );
         logCreatedGrants(snapshot);

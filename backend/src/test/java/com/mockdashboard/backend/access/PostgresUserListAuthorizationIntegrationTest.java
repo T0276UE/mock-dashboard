@@ -9,6 +9,7 @@ import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
 import com.mockdashboard.backend.identity.DbAppUser;
 import com.mockdashboard.backend.identity.DevSessionController;
 import com.mockdashboard.backend.identity.DevSessionResponse;
+import com.mockdashboard.backend.identity.DevUserSummaryResponse;
 import com.mockdashboard.backend.identity.IdentityService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +66,12 @@ class PostgresUserListAuthorizationIntegrationTest {
     private IdentityService identityService;
 
     @MockitoBean
+    private CustomerAssignmentWriteService customerAssignmentWriteService;
+
+    @MockitoBean
+    private UserRoleWriteService userRoleWriteService;
+
+    @MockitoBean
     private EffectivePermissionsResolver permissionsResolver;
 
     @MockitoBean
@@ -98,6 +105,19 @@ class PostgresUserListAuthorizationIntegrationTest {
         mockMvc.perform(get("/api/v1/users"))
             .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/users/{userId}/customers", USER_ID))
+            .andExpect(status().isUnauthorized());
+        MvcResult unauthenticatedToken = mockMvc.perform(get("/api/v1/security/csrf"))
+            .andExpect(status().isOk())
+            .andReturn();
+        String unauthenticatedCsrfValue = com.jayway.jsonpath.JsonPath.read(
+            unauthenticatedToken.getResponse().getContentAsString(), "$.token"
+        );
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                "/api/v1/users/{userId}/customers", USER_ID)
+                .cookie(unauthenticatedToken.getResponse().getCookie("XSRF-TOKEN"))
+                .header("X-XSRF-TOKEN", unauthenticatedCsrfValue)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customerIds\":[]}"))
             .andExpect(status().isUnauthorized());
 
         verify(permissionsResolver, never()).hasPermission(
@@ -237,6 +257,137 @@ class PostgresUserListAuthorizationIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"customerIds\":[]}"))
             .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void customerAssignmentPutRequiresCsrfAndReachesOnlyTheAssignmentService() throws Exception {
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(customerAssignmentWriteService.replaceCustomerAssignments(
+            eq(targetId.toString()),
+            org.mockito.ArgumentMatchers.anyList(),
+            org.mockito.ArgumentMatchers.any()
+        )).thenReturn(List.of("CUST-000124"));
+        MvcResult tokenResponse = mockMvc.perform(get("/api/v1/security/csrf"))
+            .andExpect(status().isOk())
+            .andReturn();
+        String token = com.jayway.jsonpath.JsonPath.read(tokenResponse.getResponse().getContentAsString(), "$.token");
+        Cookie cookie = tokenResponse.getResponse().getCookie("XSRF-TOKEN");
+        MockHttpSession session = (MockHttpSession) mockMvc.perform(post("/api/v1/dev/session")
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"" + USER_ID + "\"}"))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getRequest()
+            .getSession(false);
+        var put = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+            "/api/v1/users/{userId}/customers", targetId
+        ).session(session)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"customerIds\":[\"CUST-000124\"]}");
+
+        mockMvc.perform(put)
+            .andExpect(status().isForbidden());
+        verify(customerAssignmentWriteService, never()).replaceCustomerAssignments(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyList(),
+            org.mockito.ArgumentMatchers.any()
+        );
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                "/api/v1/users/{userId}/customers", targetId)
+                .session(session)
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customerIds\":[\"CUST-000124\"]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0]").value("CUST-000124"))
+            .andExpect(jsonPath("$[1]").doesNotExist());
+
+        verify(customerAssignmentWriteService).replaceCustomerAssignments(
+            eq(targetId.toString()),
+            org.mockito.ArgumentMatchers.eq(List.of("CUST-000124")),
+            org.mockito.ArgumentMatchers.any()
+        );
+    }
+
+    @Test
+    void roleUpdateRouteIsExplicitWhileManagerAndVinMutationsRemainDenied() throws Exception {
+        MockHttpSession session = establishAdminSession();
+        MvcResult tokenResponse = mockMvc.perform(get("/api/v1/security/csrf"))
+            .andExpect(status().isOk())
+            .andReturn();
+        String token = com.jayway.jsonpath.JsonPath.read(tokenResponse.getResponse().getContentAsString(), "$.token");
+        Cookie cookie = tokenResponse.getResponse().getCookie("XSRF-TOKEN");
+
+        UUID targetId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        when(userRoleWriteService.updateRole(
+            eq(targetId.toString()),
+            eq("user"),
+            org.mockito.ArgumentMatchers.any()
+        )).thenReturn(new DevUserSummaryResponse(
+            targetId,
+            ORGANIZATION_ID,
+            "Report",
+            "report@example.test",
+            "active",
+            "user",
+            List.of("dashboard:view", "customers:view"),
+            USER_ID.toString(),
+            List.of()
+        ));
+        var rolePut = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+            "/api/v1/users/{userId}/role", targetId
+        ).session(session)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"role\":\"user\"}");
+        mockMvc.perform(rolePut)
+            .andExpect(status().isForbidden());
+        verify(userRoleWriteService, never()).updateRole(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any()
+        );
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                "/api/v1/users/{userId}/role", targetId)
+                .session(session)
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"role\":\"user\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.role").value("user"));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                "/api/v1/users/{userId}/manager", USER_ID)
+                .session(session)
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"managerUserId\":null}"))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                "/api/v1/local-vin-access")
+                .session(session)
+                .cookie(cookie)
+                .header("X-XSRF-TOKEN", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+            .andExpect(status().isForbidden());
+
+        verify(userRoleWriteService).updateRole(
+            eq(targetId.toString()),
+            eq("user"),
+            org.mockito.ArgumentMatchers.any()
+        );
+        verify(identityService, never()).updateManager(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any()
+        );
     }
 
     @Test

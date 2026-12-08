@@ -17,16 +17,18 @@ import java.util.Map;
 @Profile("postgres")
 public class PermissionAuthorizationService {
 
-    private static final Map<String, String> DEVELOPMENT_SCOPE_POLICIES = Map.of(
-        "users:read", "organization",
-        "customer-access:read", "organization",
-        "customers:read", "customer",
-        "vehicles:read", "customer",
-        "vehicles:upload", "customer",
-        "dashboard:view", "global",
-        "profile:read", "self",
-        "profile:update", "self",
-        "products:read", "global"
+    private static final Map<String, String> DEVELOPMENT_SCOPE_POLICIES = Map.ofEntries(
+        Map.entry("users:read", "organization"),
+        Map.entry("users:role:update", "organization"),
+        Map.entry("customer-access:read", "organization"),
+        Map.entry("customer-access:update", "organization"),
+        Map.entry("customers:read", "customer"),
+        Map.entry("vehicles:read", "customer"),
+        Map.entry("vehicles:upload", "customer"),
+        Map.entry("dashboard:view", "global"),
+        Map.entry("profile:read", "self"),
+        Map.entry("profile:update", "self"),
+        Map.entry("products:read", "global")
     );
 
     private final AuthenticatedMarketplaceUserService authenticatedUserService;
@@ -194,6 +196,70 @@ public class PermissionAuthorizationService {
         ManagementRelationship relationship = userHierarchyService.relationship(actor.userId(), targetUserId);
         if (relationship != ManagementRelationship.SELF
             && relationship != ManagementRelationship.DIRECT_REPORT
+            && relationship != ManagementRelationship.TRANSITIVE_DESCENDANT) {
+            throw forbidden();
+        }
+        return target;
+    }
+
+    public DbAppUser requireCustomerAssignmentWriteTarget(
+        Authentication authentication,
+        UUID targetUserId
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        requirePermission(
+            actor,
+            "customer-access:update",
+            "organization",
+            actor.organizationId().toString()
+        );
+        if (targetUserId == null || actor.userId().equals(targetUserId)) {
+            throw forbidden();
+        }
+
+        DbAppUser target;
+        try {
+            target = requireSameOrganizationTarget(authentication, targetUserId);
+        } catch (ResponseStatusException exception) {
+            if (exception.getStatusCode().value() == HttpStatus.UNAUTHORIZED.value()) {
+                throw forbidden();
+            }
+            throw exception;
+        }
+        ManagementRelationship relationship = userHierarchyService.relationship(actor.userId(), targetUserId);
+        if (relationship != ManagementRelationship.DIRECT_REPORT
+            && relationship != ManagementRelationship.TRANSITIVE_DESCENDANT) {
+            throw forbidden();
+        }
+        return target;
+    }
+
+    public DbAppUser requireUserRoleUpdateTarget(
+        Authentication authentication,
+        UUID targetUserId
+    ) {
+        AuthenticatedMarketplaceUser actor = authenticatedUserService.requireCurrentUser(authentication);
+        requirePermission(
+            actor,
+            "users:role:update",
+            "organization",
+            actor.organizationId().toString()
+        );
+        if (targetUserId == null || actor.userId().equals(targetUserId)) {
+            throw forbidden();
+        }
+
+        DbAppUser target;
+        try {
+            target = requireSameOrganizationTarget(authentication, targetUserId);
+        } catch (ResponseStatusException exception) {
+            if (exception.getStatusCode().value() == HttpStatus.UNAUTHORIZED.value()) {
+                throw forbidden();
+            }
+            throw exception;
+        }
+        ManagementRelationship relationship = userHierarchyService.relationship(actor.userId(), targetUserId);
+        if (relationship != ManagementRelationship.DIRECT_REPORT
             && relationship != ManagementRelationship.TRANSITIVE_DESCENDANT) {
             throw forbidden();
         }

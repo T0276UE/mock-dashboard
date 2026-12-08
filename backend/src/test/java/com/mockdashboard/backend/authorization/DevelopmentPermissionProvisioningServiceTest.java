@@ -118,6 +118,16 @@ class DevelopmentPermissionProvisioningServiceTest {
         assertThatThrownBy(() -> service.confirmTarget(HOST))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("Provisioning requires");
+        assertThatThrownBy(() -> service.provisionCustomerAssignmentWrite(
+            HOST, USER_ID, UUID.randomUUID(), ADMIN_ID, tempDirectory.resolve("guarded.json")
+        ))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Provisioning requires");
+        assertThatThrownBy(() -> service.provisionUserRoleUpdate(
+            HOST, USER_ID, UUID.randomUUID(), ADMIN_ID, tempDirectory.resolve("role-guarded.json")
+        ))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Provisioning requires");
         verify(dataSource, never()).getConnection();
 
         environment.setActiveProfiles("postgres", "development-auth");
@@ -158,6 +168,7 @@ class DevelopmentPermissionProvisioningServiceTest {
                         )
                     );
                 }
+
                 if (sql.contains("select direct_assignment_allowed, xmin")) {
                     return List.of(new DevelopmentPermissionProvisioningService.CatalogFlag(true, "tx-42"));
                 }
@@ -227,6 +238,102 @@ class DevelopmentPermissionProvisioningServiceTest {
             eq(1L),
             anyString()
         );
+    }
+
+    @Test
+    void roleUpdateProvisioningUsesTheExactProvisionalDefinitionAndOrganizationGrant() {
+        UUID subordinateId = UUID.fromString("cccccccc-cccc-cccc-cccc-ccccccccccc3");
+        environment.setProperty("authorization.development-provisioning.snapshot-directory", tempDirectory.toString());
+        when(identityService.requireUserById(USER_ID.toString())).thenReturn(activeUser(USER_ID, "Manager"));
+        when(identityService.requireUserById(subordinateId.toString()))
+            .thenReturn(activeUser(subordinateId, "Subordinate"));
+        when(identityService.requireUserById(ADMIN_ID.toString()))
+            .thenReturn(activeUser(ADMIN_ID, "Administrator"));
+        when(hierarchyService.relationship(USER_ID, subordinateId))
+            .thenReturn(ManagementRelationship.TRANSITIVE_DESCENDANT);
+        when(jdbcTemplate.query(
+            contains("select lower(coalesce(role"),
+            any(ResultSetExtractor.class),
+            any(UUID.class)
+        )).thenAnswer(invocation -> ADMIN_ID.equals(invocation.getArgument(2)) ? "admin" : "user");
+        when(grantRepository.findCatalogDefinition("users:role:update")).thenReturn(Optional.of(
+            new PermissionDefinition(
+                "users:role:update",
+                "users",
+                "role:update",
+                "Modify roles of authorized subordinate users",
+                true,
+                false
+            )
+        ));
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+            .thenAnswer(invocation -> {
+                String sql = invocation.getArgument(0);
+                if (sql.contains("select permission_code, resource_type")) {
+                    return List.of(new PermissionDefinition(
+                        "users:role:update",
+                        "users",
+                        "role:update",
+                        "Modify roles of authorized subordinate users",
+                        true,
+                        false
+                    ));
+                }
+                if (sql.contains("select direct_assignment_allowed, xmin")) {
+                    return List.of(new DevelopmentPermissionProvisioningService.CatalogFlag(true, "tx-role"));
+                }
+                return List.of();
+            });
+        when(jdbcTemplate.queryForObject(contains("select count(*)"), eq(Long.class), any(Object[].class)))
+            .thenReturn(0L);
+        when(jdbcTemplate.queryForObject(contains("select event_id"), eq(Long.class), any(Object[].class)))
+            .thenReturn(303L);
+        when(jdbcTemplate.update(contains("update permission_definition"), eq(true), anyString(), eq(true)))
+            .thenReturn(1);
+        when(grantRepository.findDirectGrants(any(UUID.class))).thenReturn(List.of());
+        when(grantRepository.findStateVersion(any(UUID.class))).thenReturn(0L, 1L, 1L, 1L, 1L);
+        when(grantRepository.grant(
+            eq(USER_ID),
+            eq("users:role:update"),
+            eq("organization"),
+            eq(ORGANIZATION_ID.toString()),
+            eq(ADMIN_ID),
+            isNull(),
+            anyLong(),
+            anyString()
+        )).thenReturn(203L);
+        when(permissionsResolver.hasPermission(USER_ID, "users:role:update", "organization", ORGANIZATION_ID.toString()))
+            .thenReturn(true);
+
+        Path snapshotPath = tempDirectory.resolve("phase2d2-role-snapshot.json");
+        DevelopmentProvisioningSnapshot snapshot = service.provisionUserRoleUpdate(
+            HOST, USER_ID, subordinateId, ADMIN_ID, snapshotPath
+        );
+
+        verify(grantRepository).insertCatalogDefinitionIfAbsent(new PermissionDefinition(
+            "users:role:update",
+            "users",
+            "role:update",
+            "Modify roles of authorized subordinate users",
+            true,
+            false
+        ));
+        verify(grantRepository).grant(
+            eq(USER_ID),
+            eq("users:role:update"),
+            eq("organization"),
+            eq(ORGANIZATION_ID.toString()),
+            eq(ADMIN_ID),
+            isNull(),
+            anyLong(),
+            anyString()
+        );
+        assertThat(snapshot.provisionedGrants()).singleElement().satisfies(grant -> {
+            assertThat(grant.permissionCode()).isEqualTo("users:role:update");
+            assertThat(grant.scopeType()).isEqualTo("organization");
+            assertThat(grant.scopeId()).isEqualTo(ORGANIZATION_ID.toString());
+        });
+        assertThat(snapshot.originalAssignmentFlags()).containsEntry("users:role:update", false);
     }
 
     @Test

@@ -62,10 +62,12 @@ public class SecurityConfig {
                     auth.requestMatchers("/api/v1/dev/users", "/api/v1/dev/session").permitAll()
                         .requestMatchers("/api/v1/me/context", "/api/v1/session/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/users").authenticated()
-                    .requestMatchers(HttpMethod.GET, "/api/v1/users/*/customers").authenticated()
-                    .requestMatchers(
-                        "/api/v1/users/*/**",
-                        "/api/v1/users/authorization/**",
+                        .requestMatchers(HttpMethod.GET, "/api/v1/users/*/customers").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/users/*/customers").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/users/*/role").authenticated()
+                        .requestMatchers(
+                            "/api/v1/users/*/**",
+                            "/api/v1/users/authorization/**",
                             "/api/v1/local-vin-access/**",
                             "/api/v1/customer-access/**"
                         ).denyAll()

@@ -1,10 +1,11 @@
 package com.mockdashboard.backend.access;
 
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotBlank;
 
 import java.util.List;
 
 public record UpdateUserCustomersRequest(
-    @NotNull List<String> customerIds
+    @NotNull List<@NotBlank String> customerIds
 ) {
 }

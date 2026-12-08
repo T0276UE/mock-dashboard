@@ -58,7 +58,24 @@ public class DevelopmentPermissionProvisioningService {
         "users:read",
         "customer-access:read"
     );
-    private static final Set<String> ALLOWED_PROVISIONED_PERMISSIONS = Set.copyOf(SELECTED_PERMISSIONS);
+    private static final String CUSTOMER_ASSIGNMENT_WRITE_PERMISSION = "customer-access:update";
+    private static final String USER_ROLE_UPDATE_PERMISSION = "users:role:update";
+    private static final List<String> CUSTOMER_ASSIGNMENT_WRITE_PERMISSIONS =
+        List.of(CUSTOMER_ASSIGNMENT_WRITE_PERMISSION);
+    private static final List<String> USER_ROLE_UPDATE_PERMISSIONS = List.of(USER_ROLE_UPDATE_PERMISSION);
+    private static final Set<String> ORGANIZATION_SCOPED_PERMISSIONS = Set.of(
+        "users:read",
+        "customer-access:read",
+        CUSTOMER_ASSIGNMENT_WRITE_PERMISSION,
+        USER_ROLE_UPDATE_PERMISSION
+    );
+    private static final Set<String> ALLOWED_PROVISIONED_PERMISSIONS = java.util.stream.Stream.concat(
+        java.util.stream.Stream.concat(
+            SELECTED_PERMISSIONS.stream(),
+            CUSTOMER_ASSIGNMENT_WRITE_PERMISSIONS.stream()
+        ),
+        USER_ROLE_UPDATE_PERMISSIONS.stream()
+    ).collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private final DataSource dataSource;
     private final JdbcTemplate jdbcTemplate;
@@ -186,6 +203,89 @@ public class DevelopmentPermissionProvisioningService {
         );
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public DevelopmentProvisioningSnapshot provisionCustomerAssignmentWrite(
+        String expectedHost,
+        UUID managerUserId,
+        UUID subordinateUserId,
+        UUID administratorUserId,
+        Path snapshotPath
+    ) {
+        requireDevelopmentExecution();
+        requireSnapshotPath(snapshotPath);
+        confirmTarget(expectedHost);
+        PermissionDefinition definition = new PermissionDefinition(
+            CUSTOMER_ASSIGNMENT_WRITE_PERMISSION,
+            "customer-access",
+            "update",
+            "Modify customer assignments of authorized subordinates",
+            true,
+            false
+        );
+        grantRepository.insertCatalogDefinitionIfAbsent(definition);
+        PermissionDefinition persistedDefinition = grantRepository
+            .findCatalogDefinition(CUSTOMER_ASSIGNMENT_WRITE_PERMISSION)
+            .orElseThrow(() -> new IllegalStateException(
+                "The provisional customer assignment permission could not be provisioned."
+            ));
+        if (!definition.equals(persistedDefinition)) {
+            throw new IllegalStateException(
+                "The provisional customer assignment permission conflicts with the persisted catalog definition."
+            );
+        }
+
+        return provision(
+            expectedHost,
+            managerUserId,
+            subordinateUserId,
+            administratorUserId,
+            null,
+            snapshotPath,
+            CUSTOMER_ASSIGNMENT_WRITE_PERMISSIONS
+        );
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public DevelopmentProvisioningSnapshot provisionUserRoleUpdate(
+        String expectedHost,
+        UUID managerUserId,
+        UUID subordinateUserId,
+        UUID administratorUserId,
+        Path snapshotPath
+    ) {
+        requireDevelopmentExecution();
+        requireSnapshotPath(snapshotPath);
+        confirmTarget(expectedHost);
+        PermissionDefinition definition = new PermissionDefinition(
+            USER_ROLE_UPDATE_PERMISSION,
+            "users",
+            "role:update",
+            "Modify roles of authorized subordinate users",
+            true,
+            false
+        );
+        grantRepository.insertCatalogDefinitionIfAbsent(definition);
+        PermissionDefinition persistedDefinition = grantRepository
+            .findCatalogDefinition(USER_ROLE_UPDATE_PERMISSION)
+            .orElseThrow(() -> new IllegalStateException(
+                "The provisional user role update permission could not be provisioned."
+            ));
+        if (!definition.equals(persistedDefinition)) {
+            throw new IllegalStateException(
+                "The provisional user role update permission conflicts with the persisted catalog definition."
+            );
+        }
+        return provision(
+            expectedHost,
+            managerUserId,
+            subordinateUserId,
+            administratorUserId,
+            null,
+            snapshotPath,
+            USER_ROLE_UPDATE_PERMISSIONS
+        );
+    }
+
     private DevelopmentProvisioningSnapshot provision(
         String expectedHost,
         UUID managerUserId,
@@ -199,7 +299,7 @@ public class DevelopmentPermissionProvisioningService {
         requireSnapshotPath(snapshotPath);
         DatabaseTarget target = confirmTarget(expectedHost);
         boolean customerScopedProvisioning = selectedPermissions.stream()
-            .anyMatch(code -> !USER_VISIBILITY_PERMISSIONS.contains(code));
+            .anyMatch(code -> !ORGANIZATION_SCOPED_PERMISSIONS.contains(code));
         if (customerScopedProvisioning
             && (customerId == null || customerId.isBlank()
                 || !identityService.hasCustomerAssignment(managerUserId, customerId))) {
@@ -249,7 +349,7 @@ public class DevelopmentPermissionProvisioningService {
         Map<String, String> provisionedCatalogRowVersions = selectedCatalogRowVersions(selectedPermissions);
         List<DevelopmentProvisionedGrant> grants = new ArrayList<>();
         for (String permissionCode : selectedPermissions) {
-            boolean organizationScoped = USER_VISIBILITY_PERMISSIONS.contains(permissionCode);
+            boolean organizationScoped = ORGANIZATION_SCOPED_PERMISSIONS.contains(permissionCode);
             grants.add(grant(
                 managerUserId,
                 permissionCode,
@@ -260,7 +360,7 @@ public class DevelopmentPermissionProvisioningService {
         }
 
         boolean missingProvisionedGrant = selectedPermissions.stream().anyMatch(permissionCode -> {
-            boolean organizationScoped = USER_VISIBILITY_PERMISSIONS.contains(permissionCode);
+            boolean organizationScoped = ORGANIZATION_SCOPED_PERMISSIONS.contains(permissionCode);
             String scopeType = organizationScoped ? "organization" : "customer";
             String scopeId = organizationScoped ? organizationScope : customerId.trim();
             return !permissionsResolver.hasPermission(managerUserId, permissionCode, scopeType, scopeId);
@@ -644,7 +744,7 @@ public class DevelopmentPermissionProvisioningService {
         }
         Map<String, String> expectedScopes = new LinkedHashMap<>();
         for (String permissionCode : snapshot.originalAssignmentFlags().keySet()) {
-            if (USER_VISIBILITY_PERMISSIONS.contains(permissionCode)) {
+            if (ORGANIZATION_SCOPED_PERMISSIONS.contains(permissionCode)) {
                 expectedScopes.put(permissionCode, "organization:" + snapshot.organizationId());
             } else if (snapshot.customerId() != null && !snapshot.customerId().isBlank()) {
                 expectedScopes.put(permissionCode, "customer:" + snapshot.customerId());
