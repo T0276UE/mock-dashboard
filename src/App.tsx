@@ -7,6 +7,7 @@ import UserSelector from './app/components/UserSelector';
 import { useUser } from './context/UserContext.tsx';
 import { routes } from './navigation/routes';
 import LandingPage from './features/landing/pages/LandingPage';
+import DashboardPage from './features/dashboard/pages/DashboardPage';
 import CustomersPage from './features/customers/pages/CustomersPage';
 import CustomerDetailPage from './features/customers/pages/CustomerDetailPage';
 import ProductsPage from './features/products/pages/ProductsPage';
@@ -17,7 +18,7 @@ import ProfilePage from './features/profile/pages/ProfilePage';
 import type { Role } from './navigation/types';
 
 const pageMap = {
-  '/': LandingPage,
+  '/': DashboardPage,
   '/customers': CustomersPage,
   '/products': ProductsPage,
   '/vehicles': VehiclesPage,
@@ -66,7 +67,7 @@ function App() {
       />
       <div className={`app-main ${isNavExpanded ? 'app-main-expanded' : ''}`}>
         <nav className="app-topbar">
-          <div className="app-title">Mock Dashboard</div>
+          <div className="app-title">CV Data Marketplace</div>
           <div className="app-account-controls">
             <UserSelector />
             <ProfileButton />

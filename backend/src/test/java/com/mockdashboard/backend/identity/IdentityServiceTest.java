@@ -178,6 +178,105 @@ class IdentityServiceTest {
     }
 
     @Test
+    void buildManagementTree_managerViewStartsAtViewerAndHonorsDepth() {
+        UUID orgId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID treeId = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        UUID managerId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        UUID reportId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        UUID grandchildId = UUID.fromString("cccccccc-cccc-cccc-cccc-ccccccccccc3");
+
+        when(identityRepository.findUserById(managerId)).thenReturn(Optional.of(user(managerId, orgId, "Manager")));
+        when(identityRepository.findUserProfileById(managerId)).thenReturn(Optional.of(profile(managerId, orgId, "Manager", "user")));
+        when(identityRepository.findTreeHeadByOrganizationId(orgId))
+            .thenReturn(Optional.of(new ManagementTreeHead(treeId, orgId, 7L)));
+        when(identityRepository.findTreeSnapshot(treeId, 7L)).thenReturn(Optional.of(new ManagementTreeSnapshot(
+            "{\"managerByUser\":{" +
+                "\"" + managerId + "\":null," +
+                "\"" + reportId + "\":\"" + managerId + "\"," +
+                "\"" + grandchildId + "\":\"" + reportId + "\"}}",
+            1
+        )));
+        when(identityRepository.findUserProfilesByOrganizationId(orgId)).thenReturn(List.of(
+            profile(managerId, orgId, "Manager", "user"),
+            profile(reportId, orgId, "Direct Report", "user"),
+            profile(grandchildId, orgId, "Grandchild", "user")
+        ));
+
+        ManagementTreeViewResponse response = identityService.buildManagementTree(managerId, 1);
+
+        assertThat(response.viewType()).isEqualTo("manager");
+        assertThat(response.rootUserId()).isEqualTo(managerId);
+        assertThat(response.requestedDepth()).isEqualTo(1);
+        assertThat(response.availableDepth()).isEqualTo(2);
+        assertThat(response.root().children()).extracting(ManagementTreeNodeResponse::userId)
+            .containsExactly(reportId);
+        assertThat(response.root().children().getFirst().children()).isEmpty();
+        assertThat(response.root().children().getFirst().hasMoreChildren()).isTrue();
+    }
+
+    @Test
+    void buildManagementTree_administratorViewStartsAtManagerAndIncludesPeerBranches() {
+        UUID orgId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID treeId = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        UUID rootManagerId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        UUID administratorId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        UUID peerId = UUID.fromString("cccccccc-cccc-cccc-cccc-ccccccccccc3");
+        UUID administratorReportId = UUID.fromString("dddddddd-dddd-dddd-dddd-ddddddddddd4");
+        UUID peerReportId = UUID.fromString("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee5");
+
+        when(identityRepository.findUserById(administratorId))
+            .thenReturn(Optional.of(user(administratorId, orgId, "Administrator")));
+        when(identityRepository.findUserProfileById(administratorId))
+            .thenReturn(Optional.of(profile(administratorId, orgId, "Administrator", "admin")));
+        when(identityRepository.findTreeHeadByOrganizationId(orgId))
+            .thenReturn(Optional.of(new ManagementTreeHead(treeId, orgId, 9L)));
+        when(identityRepository.findTreeSnapshot(treeId, 9L)).thenReturn(Optional.of(new ManagementTreeSnapshot(
+            "{\"managerByUser\":{" +
+                "\"" + rootManagerId + "\":null," +
+                "\"" + administratorId + "\":\"" + rootManagerId + "\"," +
+                "\"" + peerId + "\":\"" + rootManagerId + "\"," +
+                "\"" + administratorReportId + "\":\"" + administratorId + "\"," +
+                "\"" + peerReportId + "\":\"" + peerId + "\"}}",
+            1
+        )));
+        when(identityRepository.findUserProfilesByOrganizationId(orgId)).thenReturn(List.of(
+            profile(rootManagerId, orgId, "Root Manager", "user"),
+            profile(administratorId, orgId, "Administrator", "admin"),
+            profile(peerId, orgId, "Peer", "user"),
+            profile(administratorReportId, orgId, "Admin Report", "user"),
+            profile(peerReportId, orgId, "Peer Report", "user")
+        ));
+
+        ManagementTreeViewResponse response = identityService.buildManagementTree(administratorId, null);
+
+        assertThat(response.viewType()).isEqualTo("administrator");
+        assertThat(response.rootUserId()).isEqualTo(rootManagerId);
+        assertThat(response.requestedDepth()).isEqualTo(2);
+        assertThat(response.availableDepth()).isEqualTo(2);
+        assertThat(response.root().children()).extracting(ManagementTreeNodeResponse::userId)
+            .containsExactly(administratorId, peerId);
+        assertThat(response.root().children().get(0).children())
+            .extracting(ManagementTreeNodeResponse::userId)
+            .containsExactly(administratorReportId);
+        assertThat(response.root().children().get(1).children())
+            .extracting(ManagementTreeNodeResponse::userId)
+            .containsExactly(peerReportId);
+    }
+
+    @Test
+    void buildManagementTree_rejectsDepthOutsideSupportedRange() {
+        UUID orgId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID userId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+
+        when(identityRepository.findUserById(userId)).thenReturn(Optional.of(user(userId, orgId, "Manager")));
+        when(identityRepository.findUserProfileById(userId)).thenReturn(Optional.of(profile(userId, orgId, "Manager", "user")));
+
+        assertThatThrownBy(() -> identityService.buildManagementTree(userId, 21))
+            .isInstanceOf(ResponseStatusException.class)
+            .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode().value()).isEqualTo(400));
+    }
+
+    @Test
     void updateManager_publishesANewSnapshot() {
         UUID orgId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         UUID treeId = UUID.fromString("22222222-2222-2222-2222-222222222222");

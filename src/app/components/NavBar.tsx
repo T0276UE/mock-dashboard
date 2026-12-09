@@ -30,7 +30,7 @@ export const NavBar: React.FC<NavBarProps> = ({
 }) => {
   const visible = routes.filter((r) => !r.hideFromNavigation && hasAccess(userRoles, userPermissions, r));
   const routeIcons: Record<string, string> = {
-    landing: landingPageIcon,
+    dashboard: landingPageIcon,
     customers: customersIcon,
     products: productsIcon,
     vehicles: vehiclesIcon,

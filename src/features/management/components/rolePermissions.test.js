@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ROLE_OPTIONS, normalizeRole, getRoleLabel, canEditUserAccess } from './rolePermissions.js';
+import { ROLE_OPTIONS, normalizeRole, getRoleLabel, canEditUserAccess } from './rolePermissions.ts';
 
 test('role options are exposed as valid admin roles', () => {
   assert.deepEqual(ROLE_OPTIONS, ['user', 'admin']);

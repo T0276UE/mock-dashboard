@@ -6,10 +6,10 @@ const viewers: Role[] = ['user', 'sysadmin', 'admin'];
 
 export const routes: NavRoute[] = [
   {
-    id: 'landing',
+    id: 'dashboard',
     path: '/',
-    name: 'Landing',
-    component: 'LandingPage',
+    name: 'Dashboard',
+    component: 'DashboardPage',
     exact: true,
     requiredRoles: all,
     requiredPermissions: ['dashboard:view'],

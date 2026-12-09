@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -24,6 +25,8 @@ import java.util.UUID;
 @Service
 @Profile("postgres")
 public class IdentityService {
+
+    private static final int MAX_MANAGEMENT_TREE_DEPTH = 20;
 
     private final IdentityRepository identityRepository;
     private final ObjectMapper objectMapper;
@@ -138,6 +141,64 @@ public class IdentityService {
         );
     }
 
+    public ManagementTreeViewResponse buildManagementTree(UUID viewerUserId, Integer requestedDepth) {
+        DbAppUser viewer = identityRepository.findUserById(viewerUserId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Authenticated user was not found."));
+        DbUserProfile viewerProfile = requireUserProfile(viewerUserId);
+        boolean administratorView = "admin".equals(normalizeRole(viewerProfile.role()));
+        int depth = resolveManagementTreeDepth(requestedDepth, administratorView);
+
+        ManagementTreeHead head = identityRepository.findTreeHeadByOrganizationId(viewer.organizationId())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No management tree configured for organization."));
+        ManagementTreeSnapshot snapshot = identityRepository.findTreeSnapshot(head.treeId(), head.currentVersion())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Management tree snapshot not found."));
+        Map<UUID, UUID> managerByUser = parseManagerByUser(snapshot.structureJson());
+
+        if (!managerByUser.containsKey(viewerUserId)) {
+            throw new ResponseStatusException(
+                HttpStatus.UNPROCESSABLE_CONTENT,
+                "Authenticated user is missing from the management tree snapshot."
+            );
+        }
+
+        UUID rootUserId = administratorView
+            ? Optional.ofNullable(managerByUser.get(viewerUserId)).orElse(viewerUserId)
+            : viewerUserId;
+
+        Map<UUID, DbUserProfile> profilesById = new HashMap<>();
+        identityRepository.findUserProfilesByOrganizationId(viewer.organizationId())
+            .forEach(profile -> profilesById.put(profile.id(), profile));
+
+        if (!profilesById.containsKey(rootUserId)) {
+            throw new ResponseStatusException(
+                HttpStatus.UNPROCESSABLE_CONTENT,
+                "Management tree root does not have a user profile."
+            );
+        }
+
+        Map<UUID, List<UUID>> childrenByManager = buildChildrenByManager(managerByUser, profilesById);
+        int availableDepth = calculateAvailableDepth(rootUserId, childrenByManager, new LinkedHashSet<>());
+        ManagementTreeNodeResponse root = buildManagementTreeNode(
+            rootUserId,
+            0,
+            depth,
+            managerByUser,
+            profilesById,
+            childrenByManager
+        );
+
+        return new ManagementTreeViewResponse(
+            viewerUserId,
+            administratorView ? "administrator" : "manager",
+            head.treeId(),
+            head.currentVersion(),
+            rootUserId,
+            depth,
+            availableDepth,
+            root
+        );
+    }
+
     public List<String> getCustomerAccess(String userId) {
         UUID parsedUserId = parseUserId(userId);
         requireUserById(userId);
@@ -247,6 +308,93 @@ public class IdentityService {
             permissionsForRole(role),
             managerUserId == null ? null : managerUserId.toString(),
             identityRepository.findCustomerIdsForUser(user.id())
+        );
+    }
+
+    private int resolveManagementTreeDepth(Integer requestedDepth, boolean administratorView) {
+        int depth = requestedDepth == null ? (administratorView ? 2 : 1) : requestedDepth;
+        if (depth < 0 || depth > MAX_MANAGEMENT_TREE_DEPTH) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "depth must be between 0 and " + MAX_MANAGEMENT_TREE_DEPTH + "."
+            );
+        }
+        return depth;
+    }
+
+    private Map<UUID, List<UUID>> buildChildrenByManager(
+        Map<UUID, UUID> managerByUser,
+        Map<UUID, DbUserProfile> profilesById
+    ) {
+        Map<UUID, List<UUID>> childrenByManager = new HashMap<>();
+        managerByUser.forEach((userId, managerUserId) -> {
+            if (managerUserId != null && profilesById.containsKey(userId) && profilesById.containsKey(managerUserId)) {
+                childrenByManager.computeIfAbsent(managerUserId, ignored -> new ArrayList<>()).add(userId);
+            }
+        });
+
+        Comparator<UUID> byDisplayName = Comparator
+            .comparing((UUID userId) -> profilesById.get(userId).displayName(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(UUID::toString);
+        childrenByManager.values().forEach(children -> children.sort(byDisplayName));
+        return childrenByManager;
+    }
+
+    private int calculateAvailableDepth(
+        UUID userId,
+        Map<UUID, List<UUID>> childrenByManager,
+        Set<UUID> path
+    ) {
+        if (!path.add(userId)) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Management tree contains a cycle.");
+        }
+
+        int availableDepth = 0;
+        for (UUID childUserId : childrenByManager.getOrDefault(userId, List.of())) {
+            availableDepth = Math.max(
+                availableDepth,
+                1 + calculateAvailableDepth(childUserId, childrenByManager, path)
+            );
+        }
+        path.remove(userId);
+        return availableDepth;
+    }
+
+    private ManagementTreeNodeResponse buildManagementTreeNode(
+        UUID userId,
+        int currentDepth,
+        int requestedDepth,
+        Map<UUID, UUID> managerByUser,
+        Map<UUID, DbUserProfile> profilesById,
+        Map<UUID, List<UUID>> childrenByManager
+    ) {
+        DbUserProfile profile = profilesById.get(userId);
+        List<UUID> childUserIds = childrenByManager.getOrDefault(userId, List.of());
+        boolean depthLimitReached = currentDepth >= requestedDepth;
+        List<ManagementTreeNodeResponse> children = depthLimitReached
+            ? List.of()
+            : childUserIds.stream()
+                .map(childUserId -> buildManagementTreeNode(
+                    childUserId,
+                    currentDepth + 1,
+                    requestedDepth,
+                    managerByUser,
+                    profilesById,
+                    childrenByManager
+                ))
+                .toList();
+
+        return new ManagementTreeNodeResponse(
+            userId,
+            profile.displayName(),
+            profile.email(),
+            normalizeStatus(profile.profileStatus(), profile.appStatus()),
+            normalizeRole(profile.role()),
+            managerByUser.get(userId),
+            currentDepth,
+            childUserIds.size(),
+            depthLimitReached && !childUserIds.isEmpty(),
+            children
         );
     }
 

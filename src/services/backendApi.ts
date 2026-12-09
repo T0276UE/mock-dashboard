@@ -76,6 +76,80 @@ export interface MeContextResponse {
   pathToRootUserIds: string[];
 }
 
+export interface ManagementTreeNodeResponse {
+  userId: string;
+  displayName: string;
+  email: string;
+  status: SessionUser['status'];
+  role: SessionUser['role'];
+  managerUserId: string | null;
+  depth: number;
+  directReportCount: number;
+  hasMoreChildren: boolean;
+  children: ManagementTreeNodeResponse[];
+}
+
+export interface ManagementTreeViewResponse {
+  viewerUserId: string;
+  viewType: 'administrator' | 'manager';
+  treeId: string;
+  treeVersion: number;
+  rootUserId: string;
+  requestedDepth: number;
+  availableDepth: number;
+  root: ManagementTreeNodeResponse;
+}
+
+export interface DashboardMetricResponse {
+  id: string;
+  label: string;
+  value: string | number | null;
+  trend: string | null;
+  trendDirection: 'up' | 'down' | 'neutral' | null;
+}
+
+export interface DashboardHealthResponse {
+  status: string;
+  count: number;
+}
+
+export interface DashboardUsagePointResponse {
+  timestamp: string;
+  value: number;
+}
+
+export interface DashboardProductResponse {
+  id: string;
+  name: string;
+  domain: string;
+  customerCount: number;
+  usageEvents: number;
+  health: string;
+}
+
+export interface DashboardActivityResponse {
+  id: string;
+  title: string;
+  actor: string;
+  occurredAt: string;
+}
+
+export interface DashboardApprovalResponse {
+  id: string;
+  category: string;
+  count: number;
+  summary: string;
+}
+
+export interface DashboardOverviewResponse {
+  metrics: DashboardMetricResponse[];
+  productHealth: DashboardHealthResponse[];
+  usage: DashboardUsagePointResponse[];
+  topProducts: DashboardProductResponse[];
+  recentActivity: DashboardActivityResponse[];
+  pendingApprovals: DashboardApprovalResponse[];
+}
+
 export interface LocalVinAccessRecordPayload {
   vehicleId: string;
   customerId: string;
@@ -100,6 +174,10 @@ export function isBackendSessionEnabled(): boolean {
 
 export function isBackendCustomerAccessFlowEnabled(): boolean {
   return String(import.meta.env.VITE_USE_BACKEND_CUSTOMER_ACCESS_FLOW ?? '').toLowerCase() === 'true';
+}
+
+export function isBackendDashboardEnabled(): boolean {
+  return String(import.meta.env.VITE_USE_BACKEND_DASHBOARD ?? '').toLowerCase() === 'true';
 }
 
 function getApiBaseUrl(): string {
@@ -172,6 +250,15 @@ export async function createDevSession(payload: DevSessionRequest): Promise<DevS
 
 export async function fetchMeContext(): Promise<MeContextResponse> {
   return request<MeContextResponse>('/api/v1/me/context', { method: 'GET' });
+}
+
+export async function fetchManagementTree(depth?: number): Promise<ManagementTreeViewResponse> {
+  const query = depth === undefined ? '' : `?depth=${encodeURIComponent(String(depth))}`;
+  return request<ManagementTreeViewResponse>(`/api/v1/management-tree${query}`, { method: 'GET' });
+}
+
+export async function fetchDashboardOverview(signal?: AbortSignal): Promise<DashboardOverviewResponse> {
+  return request<DashboardOverviewResponse>('/api/v1/dashboard', { method: 'GET', signal });
 }
 
 export async function uploadLocalVinRecords(

@@ -238,7 +238,7 @@ export async function getCustomerIdsForUser(userId: string): Promise<string[]> {
   const normalizedUserId = userId.trim();
   if (!normalizedUserId) return [];
 
-  if (isBackendCustomerAccessFlowEnabled()) {
+  if (isBackendCustomerAccessFlowEnabled() || isBackendSessionEnabled()) {
     return fetchUserCustomers(normalizedUserId);
   }
 
@@ -278,7 +278,7 @@ export async function addCustomerToUserAccess(userId: string, customerId: string
   }
 
   const nextCustomerIds = [...currentCustomerIds, normalizedCustomerId];
-  if (isBackendCustomerAccessFlowEnabled()) {
+  if (isBackendCustomerAccessFlowEnabled() || isBackendSessionEnabled()) {
     await replaceUserCustomers(normalizedUserId, { customerIds: nextCustomerIds });
   } else {
     await databricksAccessClient.updateUserAccessProfile(normalizedUserId, {
@@ -304,7 +304,7 @@ export async function removeCustomerFromUserAccess(userId: string, customerId: s
     return currentCustomerIds;
   }
 
-  if (isBackendCustomerAccessFlowEnabled()) {
+  if (isBackendCustomerAccessFlowEnabled() || isBackendSessionEnabled()) {
     await replaceUserCustomers(normalizedUserId, { customerIds: nextCustomerIds });
   } else {
     await databricksAccessClient.updateUserAccessProfile(normalizedUserId, {
