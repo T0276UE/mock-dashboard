@@ -1,5 +1,6 @@
 package com.mockdashboard.backend.access;
 
+import com.mockdashboard.backend.identity.session.SessionMeResponse;
 import jakarta.annotation.PostConstruct;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -13,7 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 
 @Service
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class AccessService {
 
     private final Map<String, AccessUser> users = new LinkedHashMap<>();

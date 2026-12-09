@@ -1,6 +1,9 @@
 package com.mockdashboard.backend.authorization;
 
-import com.mockdashboard.backend.authorization.model.EffectivePermission;
+import com.mockdashboard.backend.authorization.resolver.EffectivePermission;
+import com.mockdashboard.backend.authorization.resolver.EffectivePermissionsResolver;
+import com.mockdashboard.backend.authorization.resolver.PostgresEffectivePermissionsResolver;
+import com.mockdashboard.backend.authorization.catalog.PermissionDefinition;
 import com.mockdashboard.backend.identity.IdentityRepository;
 import com.mockdashboard.backend.identity.IdentityService;
 import org.junit.jupiter.api.Test;
@@ -39,6 +42,9 @@ class PermissionGrantPostgresIntegrationTest {
 
     @Autowired
     private PermissionGrantRepository permissionGrantRepository;
+
+    @Autowired
+    private EffectivePermissionsResolver effectivePermissionsResolver;
 
     @Autowired
     private IdentityRepository identityRepository;
@@ -95,6 +101,175 @@ class PermissionGrantPostgresIntegrationTest {
         );
         assertThat(replacementGrantId).isNotEqualTo(grantId);
         assertThat(permissionGrantRepository.findStateVersion(fixture.targetUserId())).isEqualTo(3L);
+    }
+
+    @Test
+    void customerAssignmentUpdatePermissionUsesAnIsolatedOrganizationGrantFixture() throws SQLException {
+        verifyTestBranchBeforeWrites();
+        Fixture fixture = createFixture();
+        jdbcTemplate.update("""
+            insert into permission_definition (
+                permission_code, resource_type, action, description, is_active, direct_assignment_allowed
+            ) values (
+                'customer-access:update', 'customer-access', 'update',
+                'Modify customer assignments of authorized subordinates', true, true
+            )
+            on conflict (permission_code) do nothing
+            """);
+
+        long grantId = permissionGrantRepository.grant(
+            fixture.actorUserId(),
+            "customer-access:update",
+            "organization",
+            fixture.organizationId().toString(),
+            fixture.actorUserId(),
+            null,
+            0L,
+            "Isolated Phase 2D.1 test fixture"
+        );
+
+        assertThat(grantId).isPositive();
+        assertThat(effectivePermissionsResolver.hasPermission(
+            fixture.actorUserId(),
+            "customer-access:update",
+            "organization",
+            fixture.organizationId().toString()
+        )).isTrue();
+        assertThat(effectivePermissionsResolver.hasPermission(
+            fixture.actorUserId(),
+            "customer-access:update",
+            "customer",
+            fixture.customerId()
+        )).isFalse();
+    }
+
+    @Test
+    void customerAssignmentReplacementPreservesRowsOutsideTheChangeSet() throws SQLException {
+        verifyTestBranchBeforeWrites();
+        Fixture fixture = createFixture();
+        String customerA = "CUST-A-" + UUID.randomUUID();
+        String customerB = "CUST-B-" + UUID.randomUUID();
+        String customerC = "CUST-C-" + UUID.randomUUID();
+        assignCustomer(fixture.targetUserId(), customerA, fixture.actorUserId());
+        assignCustomer(fixture.targetUserId(), customerC, fixture.actorUserId());
+
+        identityRepository.replaceCustomerAccessForUser(
+            fixture.targetUserId(),
+            List.of(customerA, customerB, customerC),
+            fixture.actorUserId()
+        );
+
+        assertThat(identityRepository.findCustomerIdsForUser(fixture.targetUserId()))
+            .containsExactly(customerA, customerB, customerC);
+        assertThat(jdbcTemplate.queryForObject(
+            "select granted_by from customer_access where user_id = ? and customer_id = ?",
+            UUID.class,
+            fixture.targetUserId(),
+            customerC
+        )).isEqualTo(fixture.actorUserId());
+
+        identityRepository.replaceCustomerAccessForUser(
+            fixture.targetUserId(),
+            List.of(customerA, customerC),
+            fixture.actorUserId()
+        );
+        assertThat(identityRepository.findCustomerIdsForUser(fixture.targetUserId()))
+            .containsExactly(customerA, customerC);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from user_permission_grant where user_id = ?",
+            Integer.class,
+            fixture.targetUserId()
+        )).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from permission_audit_event where target_user_id = ?",
+            Integer.class,
+            fixture.targetUserId()
+        )).isZero();
+    }
+
+    @Test
+    void rolePersistenceDoesNotChangePermissionGrantsCustomerAssignmentsOrTheirAudit() throws SQLException {
+        verifyTestBranchBeforeWrites();
+        Fixture fixture = createFixture();
+        jdbcTemplate.update("""
+            insert into permission_definition (
+                permission_code, resource_type, action, description, is_active, direct_assignment_allowed
+            ) values (
+                'users:role:update', 'users', 'role:update',
+                'Modify roles of authorized subordinate users', true, true
+            )
+            on conflict (permission_code) do nothing
+            """);
+        PermissionDefinition persistedDefinition = jdbcTemplate.queryForObject("""
+            select permission_code, resource_type, action, description, is_active, direct_assignment_allowed
+            from permission_definition
+            where permission_code = 'users:role:update'
+            """,
+            (rs, rowNum) -> new PermissionDefinition(
+                rs.getString("permission_code"),
+                rs.getString("resource_type"),
+                rs.getString("action"),
+                rs.getString("description"),
+                rs.getBoolean("is_active"),
+                rs.getBoolean("direct_assignment_allowed")
+            )
+        );
+        assertThat(persistedDefinition).isEqualTo(new PermissionDefinition(
+            "users:role:update",
+            "users",
+            "role:update",
+            "Modify roles of authorized subordinate users",
+            true,
+            true
+        ));
+
+        jdbcTemplate.update(
+            "update permission_definition set direct_assignment_allowed = true where permission_code = ?",
+            "users:role:update"
+        );
+        permissionGrantRepository.grant(
+            fixture.actorUserId(),
+            "users:role:update",
+            "organization",
+            fixture.organizationId().toString(),
+            fixture.actorUserId(),
+            null,
+            0L,
+            "Isolated role update integration fixture"
+        );
+        String customerId = "ROLE-IT-" + UUID.randomUUID();
+        assignCustomer(fixture.targetUserId(), customerId, fixture.actorUserId());
+        identityRepository.updateUserRole(fixture.targetUserId(), "admin");
+        long actorStateVersion = permissionGrantRepository.findStateVersion(fixture.actorUserId());
+        long auditEventCount = jdbcTemplate.queryForObject(
+            "select count(*) from permission_audit_event where target_user_id = ?",
+            Long.class,
+            fixture.actorUserId()
+        );
+
+        identityRepository.updateUserRole(fixture.targetUserId(), "user");
+
+        assertThat(identityServiceRole(fixture.targetUserId())).isEqualTo("user");
+        assertThat(permissionGrantRepository.findStateVersion(fixture.actorUserId()))
+            .isEqualTo(actorStateVersion);
+        assertThat(permissionGrantRepository.findDirectGrants(fixture.actorUserId()))
+            .filteredOn(grant -> "users:role:update".equals(grant.permissionCode()))
+            .hasSize(1);
+        assertThat(identityRepository.findCustomerIdsForUser(fixture.targetUserId()))
+            .containsExactly(customerId);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from permission_audit_event where target_user_id = ?",
+            Long.class,
+            fixture.actorUserId()
+        )).isEqualTo(auditEventCount);
+    }
+
+    private String identityServiceRole(UUID userId) {
+        return jdbcTemplate.queryForObject(
+            "select role from user_roles where userid = ?",
+            String.class,
+            userId
+        );
     }
 
     @Test
@@ -531,15 +706,19 @@ class PermissionGrantPostgresIntegrationTest {
     }
 
     private void assignCustomer(Fixture fixture) {
+        assignCustomer(fixture.targetUserId(), fixture.customerId(), fixture.actorUserId());
+    }
+
+    private void assignCustomer(UUID userId, String customerId, UUID grantedBy) {
         jdbcTemplate.update(
             """
             insert into customer_access (user_id, customer_id, granted_by)
             values (?, ?, ?)
             on conflict (user_id, customer_id) do nothing
             """,
-            fixture.targetUserId(),
-            fixture.customerId(),
-            fixture.actorUserId()
+            userId,
+            customerId,
+            grantedBy
         );
     }
 

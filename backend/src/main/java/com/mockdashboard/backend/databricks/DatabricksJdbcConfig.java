@@ -11,7 +11,7 @@ import org.springframework.util.StringUtils;
 import javax.sql.DataSource;
 
 @Configuration
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 @EnableConfigurationProperties(DatabricksJdbcProperties.class)
 public class DatabricksJdbcConfig {
 

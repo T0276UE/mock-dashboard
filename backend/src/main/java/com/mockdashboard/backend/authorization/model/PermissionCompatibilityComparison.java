@@ -1,5 +1,7 @@
 package com.mockdashboard.backend.authorization.model;
 
+import com.mockdashboard.backend.authorization.resolver.EffectivePermission;
+
 import java.util.List;
 import java.util.UUID;
 

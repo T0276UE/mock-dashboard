@@ -1,5 +1,8 @@
 package com.mockdashboard.backend.databricks;
 
+import com.mockdashboard.backend.vehicles.LocalVinAccessRecord;
+import com.mockdashboard.backend.vehicles.UploadLocalVinAccessRequest;
+import com.mockdashboard.backend.vehicles.UploadLocalVinAccessResponse;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
@@ -8,7 +11,7 @@ import java.util.List;
 import java.util.Set;
 
 @Service
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class DatabricksAccessService {
 
     private final DatabricksAccessRepository repository;

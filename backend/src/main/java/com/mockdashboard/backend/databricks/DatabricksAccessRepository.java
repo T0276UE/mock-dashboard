@@ -1,5 +1,6 @@
 package com.mockdashboard.backend.databricks;
 
+import com.mockdashboard.backend.vehicles.LocalVinAccessRecord;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Profile;
@@ -14,7 +15,7 @@ import java.util.List;
 import java.util.Objects;
 
 @Repository
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class DatabricksAccessRepository {
 
     private final JdbcTemplate jdbcTemplate;

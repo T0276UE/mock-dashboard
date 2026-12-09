@@ -1,15 +1,21 @@
 package com.mockdashboard.backend.identity;
 
+import com.mockdashboard.backend.hierarchy.model.ManagementTreeHead;
+import com.mockdashboard.backend.hierarchy.model.ManagementTreeSnapshot;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Comparator;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -46,6 +52,52 @@ public class IdentityRepository {
     public List<DbUserProfile> findActiveUserProfiles() {
         String sql = buildUserProfileSql() + " where au.status = 'ACTIVE' order by au.display_name asc, au.id asc";
         return jdbcTemplate.query(sql, this::mapUserProfile);
+    }
+
+    public List<DbUserProfile> findActiveUserProfiles(UUID organizationId) {
+        String sql = buildUserProfileSql()
+            + " where au.status = 'ACTIVE' and au.organization_id = ? order by au.display_name asc, au.id asc";
+        return jdbcTemplate.query(sql, this::mapUserProfile, organizationId);
+    }
+
+    public List<DbUserProfile> findActiveUserProfiles(UUID organizationId, Set<UUID> visibleUserIds) {
+        if (organizationId == null || visibleUserIds == null || visibleUserIds.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> orderedIds = visibleUserIds.stream().sorted(Comparator.naturalOrder()).toList();
+        String placeholders = String.join(", ", java.util.Collections.nCopies(orderedIds.size(), "?"));
+        String sql = buildUserProfileSql()
+            + " where au.status = 'ACTIVE' and au.organization_id = ? and au.id in ("
+            + placeholders
+            + ") order by au.display_name asc, au.id asc";
+        Object[] parameters = new Object[orderedIds.size() + 1];
+        parameters[0] = organizationId;
+        for (int index = 0; index < orderedIds.size(); index++) {
+            parameters[index + 1] = orderedIds.get(index);
+        }
+        return jdbcTemplate.query(sql, this::mapUserProfile, parameters);
+    }
+
+    public Set<UUID> findActiveUserIds(UUID organizationId) {
+        return Set.copyOf(jdbcTemplate.queryForList(
+            "select id from app_user where status = 'ACTIVE' and organization_id = ?",
+            UUID.class,
+            organizationId
+        ));
+    }
+
+    public Map<UUID, String> findUserStatuses(UUID organizationId) {
+        Map<UUID, String> statuses = new HashMap<>();
+        jdbcTemplate.query("""
+            select id, status
+            from app_user
+            where organization_id = ?
+            """,
+            (RowCallbackHandler) rs ->
+                statuses.put(rs.getObject("id", UUID.class), rs.getString("status")),
+            organizationId
+        );
+        return Map.copyOf(statuses);
     }
 
     public Optional<DbUserProfile> findUserProfileById(UUID userId) {
@@ -98,21 +150,123 @@ public class IdentityRepository {
         );
     }
 
+    public void lockCustomerAssignmentUsers(UUID actorUserId, UUID targetUserId) {
+        jdbcTemplate.query("""
+            select id
+            from app_user
+            where id in (?, ?)
+            order by id
+            for update
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("id", UUID.class),
+            actorUserId,
+            targetUserId
+        );
+    }
+
+    public void lockHierarchyMutationUsers(List<UUID> userIds) {
+        List<UUID> orderedIds = userIds.stream().distinct().sorted().toList();
+        if (orderedIds.isEmpty()) {
+            return;
+        }
+        String placeholders = String.join(", ", java.util.Collections.nCopies(orderedIds.size(), "?"));
+        jdbcTemplate.query(
+            "select id from app_user where id in (" + placeholders + ") order by id for update",
+            (resultSet, rowNum) -> resultSet.getObject("id", UUID.class),
+            orderedIds.toArray()
+        );
+    }
+
+    public void lockManagementTreeHead(UUID organizationId) {
+        jdbcTemplate.query("""
+            select tree_id
+            from management_tree_head
+            where organization_id = ?
+            for share
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("tree_id", UUID.class),
+            organizationId
+        );
+    }
+
+    public void lockManagementTreeHeadForUpdate(UUID organizationId) {
+        jdbcTemplate.query("""
+            select tree_id
+            from management_tree_head
+            where organization_id = ?
+            for update
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("tree_id", UUID.class),
+            organizationId
+        );
+    }
+
+    public void lockUserRoleMutationRows(UUID actorUserId, UUID targetUserId) {
+        jdbcTemplate.query("""
+            select id
+            from app_user
+            where id in (?, ?)
+            order by id
+            for update
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("id", UUID.class),
+            actorUserId,
+            targetUserId
+        );
+        jdbcTemplate.query("""
+            select userid
+            from user_roles
+            where userid = ?
+            for update
+            """,
+            (resultSet, rowNum) -> resultSet.getObject("userid", UUID.class),
+            targetUserId
+        );
+    }
+
+    public boolean hasCustomerAssignment(UUID userId, String customerId) {
+        Boolean assigned = jdbcTemplate.queryForObject("""
+            select exists (
+                select 1
+                from customer_access
+                where user_id = ? and customer_id = ?
+            )
+            """, Boolean.class, userId, customerId);
+        return Boolean.TRUE.equals(assigned);
+    }
+
     @Transactional
     public List<String> replaceCustomerAccessForUser(UUID userId, List<String> customerIds, UUID grantedBy) {
-        jdbcTemplate.update("delete from customer_access where user_id = ?", userId);
+        jdbcTemplate.query(
+            "select id from app_user where id = ? for update",
+            (resultSet, rowNum) -> resultSet.getObject("id", UUID.class),
+            userId
+        );
+        Set<String> requestedIds = customerIds.stream()
+            .filter(customerId -> customerId != null && !customerId.isBlank())
+            .map(String::trim)
+            .collect(java.util.stream.Collectors.toSet());
+        Set<String> currentIds = Set.copyOf(findCustomerIdsForUser(userId));
 
-        List<Object[]> rows = new ArrayList<>();
-        for (String customerId : customerIds) {
-            if (customerId != null && !customerId.isBlank()) {
-                rows.add(new Object[] { userId, customerId.trim(), grantedBy });
-            }
+        List<Object[]> removals = currentIds.stream()
+            .filter(customerId -> !requestedIds.contains(customerId))
+            .map(customerId -> new Object[] { userId, customerId })
+            .toList();
+        if (!removals.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                "delete from customer_access where user_id = ? and customer_id = ?",
+                removals
+            );
         }
 
-        if (!rows.isEmpty()) {
+        List<Object[]> additions = requestedIds.stream()
+            .filter(customerId -> !currentIds.contains(customerId))
+            .map(customerId -> new Object[] { userId, customerId, grantedBy })
+            .toList();
+        if (!additions.isEmpty()) {
             jdbcTemplate.batchUpdate(
                 "insert into customer_access (user_id, customer_id, granted_by) values (?, ?, ?)",
-                rows
+                additions
             );
         }
 

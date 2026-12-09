@@ -2,7 +2,7 @@ package com.mockdashboard.backend.auth;
 
 import com.mockdashboard.backend.access.AccessService;
 import com.mockdashboard.backend.access.AccessUser;
-import com.mockdashboard.backend.access.SessionMeResponse;
+import com.mockdashboard.backend.identity.session.SessionMeResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
@@ -27,7 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @RestController
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 
