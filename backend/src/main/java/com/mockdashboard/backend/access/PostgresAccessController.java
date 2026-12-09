@@ -1,9 +1,16 @@
 package com.mockdashboard.backend.access;
 
 import com.mockdashboard.backend.identity.DevUserSummaryResponse;
-import com.mockdashboard.backend.authorization.PermissionAuthorizationService;
+import com.mockdashboard.backend.authorization.enforcement.PermissionAuthorizationService;
+import com.mockdashboard.backend.customers.access.CustomerAssignmentWriteService;
+import com.mockdashboard.backend.customers.access.UpdateUserCustomersRequest;
 import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
 import com.mockdashboard.backend.identity.IdentityService;
+import com.mockdashboard.backend.identity.session.SessionMeResponse;
+import com.mockdashboard.backend.users.model.UpdateUserRoleRequest;
+import com.mockdashboard.backend.users.model.UpdateUserManagerRequest;
+import com.mockdashboard.backend.users.service.UserManagerWriteService;
+import com.mockdashboard.backend.users.service.UserRoleWriteService;
 import jakarta.validation.Valid;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.core.Authentication;

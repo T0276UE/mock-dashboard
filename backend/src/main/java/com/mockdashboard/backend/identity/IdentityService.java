@@ -5,7 +5,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 import com.mockdashboard.backend.access.AccessUser;
-import com.mockdashboard.backend.access.SessionMeResponse;
+import com.mockdashboard.backend.hierarchy.model.ManagementTreeHead;
+import com.mockdashboard.backend.hierarchy.model.ManagementTreeSnapshot;
+import com.mockdashboard.backend.identity.session.MeContextResponse;
+import com.mockdashboard.backend.identity.session.SessionMeResponse;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -51,15 +54,7 @@ public class IdentityService {
 
     public List<AccessUser> listAccessUsers() {
         return listSelectableUsers().stream()
-            .map(user -> new AccessUser(
-                user.userId().toString(),
-                user.displayName(),
-                user.email(),
-                user.managerUserId(),
-                user.role(),
-                user.permissions(),
-                user.status()
-            ))
+            .map(IdentityService::toAccessUser)
             .toList();
     }
 
@@ -71,15 +66,7 @@ public class IdentityService {
         Map<UUID, UUID> managerByUser = loadManagerByUser(organizationId);
         return identityRepository.findActiveUserProfiles(organizationId).stream()
             .map(profile -> toUserSummary(profile, managerByUser.get(profile.id())))
-            .map(user -> new AccessUser(
-                user.userId().toString(),
-                user.displayName(),
-                user.email(),
-                user.managerUserId(),
-                user.role(),
-                user.permissions(),
-                user.status()
-            ))
+            .map(IdentityService::toAccessUser)
             .toList();
     }
 
@@ -97,16 +84,20 @@ public class IdentityService {
         Map<UUID, UUID> managerByUser = visibleManagerByUser == null ? Map.of() : visibleManagerByUser;
         return identityRepository.findActiveUserProfiles(organizationId, visibleUserIds).stream()
             .map(profile -> toUserSummary(profile, managerByUser.get(profile.id())))
-            .map(user -> new AccessUser(
-                user.userId().toString(),
-                user.displayName(),
-                user.email(),
-                user.managerUserId(),
-                user.role(),
-                user.permissions(),
-                user.status()
-            ))
+            .map(IdentityService::toAccessUser)
             .toList();
+    }
+
+    private static AccessUser toAccessUser(DevUserSummaryResponse user) {
+        return new AccessUser(
+            user.userId().toString(),
+            user.displayName(),
+            user.email(),
+            user.managerUserId(),
+            user.role(),
+            user.permissions(),
+            user.status()
+        );
     }
 
     public DbAppUser requireUserById(String userId) {

@@ -1,5 +1,6 @@
 package com.mockdashboard.backend.access;
 
+import com.mockdashboard.backend.customers.access.UpdateUserCustomersRequest;
 import jakarta.validation.Valid;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;

@@ -1,5 +1,6 @@
 package com.mockdashboard.backend.databricks;
 
+import com.mockdashboard.backend.vehicles.LocalVinAccessRecord;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Profile;

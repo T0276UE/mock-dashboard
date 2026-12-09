@@ -1,20 +1,25 @@
 package com.mockdashboard.backend.access;
 
-import com.mockdashboard.backend.authorization.EffectivePermissionsResolver;
-import com.mockdashboard.backend.authorization.PermissionAuthorizationService;
-import com.mockdashboard.backend.authorization.UserHierarchyService;
+import com.mockdashboard.backend.authorization.enforcement.PermissionAuthorizationService;
+import com.mockdashboard.backend.authorization.resolver.EffectivePermissionsResolver;
+import com.mockdashboard.backend.customers.access.CustomerAssignmentWriteService;
+import com.mockdashboard.backend.hierarchy.model.ManagementRelationship;
+import com.mockdashboard.backend.hierarchy.service.UserHierarchyService;
+import com.mockdashboard.backend.users.service.UserManagerWriteService;
 import com.mockdashboard.backend.config.CsrfTokenController;
 import com.mockdashboard.backend.config.SecurityConfig;
 import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
 import com.mockdashboard.backend.identity.DbAppUser;
-import com.mockdashboard.backend.identity.DevSessionController;
-import com.mockdashboard.backend.identity.DevSessionResponse;
+import com.mockdashboard.backend.identity.session.DevSessionController;
+import com.mockdashboard.backend.identity.session.DevSessionResponse;
+import com.mockdashboard.backend.identity.session.SessionMeResponse;
 import com.mockdashboard.backend.identity.DevUserSummaryResponse;
 import com.mockdashboard.backend.identity.IdentityService;
-import com.mockdashboard.backend.databricks.PostgresAccessDataController;
-import com.mockdashboard.backend.databricks.PostgresLocalVinAccessService;
-import com.mockdashboard.backend.databricks.UploadLocalVinAccessRequest;
-import com.mockdashboard.backend.databricks.UploadLocalVinAccessResponse;
+import com.mockdashboard.backend.users.service.UserRoleWriteService;
+import com.mockdashboard.backend.vehicles.PostgresAccessDataController;
+import com.mockdashboard.backend.vehicles.PostgresLocalVinAccessService;
+import com.mockdashboard.backend.vehicles.UploadLocalVinAccessRequest;
+import com.mockdashboard.backend.vehicles.UploadLocalVinAccessResponse;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -271,7 +276,7 @@ class PostgresUserListAuthorizationIntegrationTest {
             targetId, ORGANIZATION_ID, "Direct report", "direct@example.test", "ACTIVE"
         ));
         when(hierarchyService.relationship(USER_ID, targetId)).thenReturn(
-            com.mockdashboard.backend.authorization.ManagementRelationship.DIRECT_REPORT
+            ManagementRelationship.DIRECT_REPORT
         );
         when(identityService.intersectCustomerAssignments(USER_ID, targetId))
             .thenReturn(List.of("CUSTOMER-A"));
@@ -310,7 +315,7 @@ class PostgresUserListAuthorizationIntegrationTest {
             targetId, ORGANIZATION_ID, "Unrelated", null, "ACTIVE"
         ));
         when(hierarchyService.relationship(USER_ID, targetId))
-            .thenReturn(com.mockdashboard.backend.authorization.ManagementRelationship.UNRELATED);
+            .thenReturn(ManagementRelationship.UNRELATED);
         MockHttpSession session = establishAdminSession();
 
         mockMvc.perform(get("/api/v1/users/{userId}/customers", targetId).session(session))
@@ -496,7 +501,7 @@ class PostgresUserListAuthorizationIntegrationTest {
             targetId, ORGANIZATION_ID, "Direct report", null, "ACTIVE"
         ));
         when(hierarchyService.relationship(USER_ID, targetId))
-            .thenReturn(com.mockdashboard.backend.authorization.ManagementRelationship.DIRECT_REPORT);
+            .thenReturn(ManagementRelationship.DIRECT_REPORT);
         when(identityService.intersectCustomerAssignments(USER_ID, targetId))
             .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("private assignment detail"));
 

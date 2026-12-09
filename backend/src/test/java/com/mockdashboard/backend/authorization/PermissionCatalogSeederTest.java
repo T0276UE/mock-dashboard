@@ -1,6 +1,6 @@
 package com.mockdashboard.backend.authorization;
 
-import com.mockdashboard.backend.authorization.model.PermissionDefinition;
+import com.mockdashboard.backend.authorization.catalog.PermissionDefinition;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 

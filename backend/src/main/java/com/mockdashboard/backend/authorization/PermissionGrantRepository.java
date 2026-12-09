@@ -1,7 +1,7 @@
 package com.mockdashboard.backend.authorization;
 
 import com.mockdashboard.backend.authorization.model.DirectPermissionGrant;
-import com.mockdashboard.backend.authorization.model.PermissionDefinition;
+import com.mockdashboard.backend.authorization.catalog.PermissionDefinition;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.DuplicateKeyException;
@@ -27,6 +27,16 @@ public class PermissionGrantRepository {
     private static final String ORGANIZATION_SCOPE = "organization";
     private static final String CUSTOMER_SCOPE = "customer";
 
+    private static final RowMapper<PermissionDefinition> PERMISSION_DEFINITION_ROW_MAPPER =
+        (resultSet, rowNum) -> new PermissionDefinition(
+            resultSet.getString("permission_code"),
+            resultSet.getString("resource_type"),
+            resultSet.getString("action"),
+            resultSet.getString("description"),
+            resultSet.getBoolean("is_active"),
+            resultSet.getBoolean("direct_assignment_allowed")
+        );
+
     private final JdbcTemplate jdbcTemplate;
 
     public PermissionGrantRepository(JdbcTemplate jdbcTemplate) {
@@ -39,14 +49,7 @@ public class PermissionGrantRepository {
             from permission_definition
             order by permission_code
             """,
-            (resultSet, rowNum) -> new PermissionDefinition(
-                resultSet.getString("permission_code"),
-                resultSet.getString("resource_type"),
-                resultSet.getString("action"),
-                resultSet.getString("description"),
-                resultSet.getBoolean("is_active"),
-                resultSet.getBoolean("direct_assignment_allowed")
-            )
+            PERMISSION_DEFINITION_ROW_MAPPER
         );
     }
 
@@ -56,14 +59,7 @@ public class PermissionGrantRepository {
             from permission_definition
             where permission_code = ?
             """,
-            (resultSet, rowNum) -> new PermissionDefinition(
-                resultSet.getString("permission_code"),
-                resultSet.getString("resource_type"),
-                resultSet.getString("action"),
-                resultSet.getString("description"),
-                resultSet.getBoolean("is_active"),
-                resultSet.getBoolean("direct_assignment_allowed")
-            ),
+            PERMISSION_DEFINITION_ROW_MAPPER,
             permissionCode
         ).stream().findFirst();
     }

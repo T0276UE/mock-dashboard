@@ -1,6 +1,7 @@
 package com.mockdashboard.backend.authorization.repository;
 
 import com.mockdashboard.backend.authorization.model.UserEntity;
+import com.mockdashboard.backend.hierarchy.repository.LegacyManagementHierarchyRepository;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -13,7 +14,7 @@ import java.util.Optional;
 
 @Repository
 @Profile("local & !postgres & !production")
-public class UserRepository {
+public class UserRepository implements LegacyManagementHierarchyRepository {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final PermissionRepository permissionRepository;
@@ -85,6 +86,7 @@ public class UserRepository {
         );
     }
 
+    @Override
     public boolean isInManagerHierarchy(String managerUserId, String userId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 WITH RECURSIVE descendants(user_id) AS (

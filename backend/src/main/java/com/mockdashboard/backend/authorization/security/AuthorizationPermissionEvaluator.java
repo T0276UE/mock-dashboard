@@ -1,6 +1,6 @@
 package com.mockdashboard.backend.authorization.security;
 
-import com.mockdashboard.backend.authorization.AuthorizationService;
+import com.mockdashboard.backend.authorization.legacy.AuthorizationService;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.access.PermissionEvaluator;
 import org.springframework.security.core.Authentication;

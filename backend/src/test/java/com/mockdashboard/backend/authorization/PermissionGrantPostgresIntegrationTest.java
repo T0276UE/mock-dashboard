@@ -1,7 +1,9 @@
 package com.mockdashboard.backend.authorization;
 
-import com.mockdashboard.backend.authorization.model.EffectivePermission;
-import com.mockdashboard.backend.authorization.model.PermissionDefinition;
+import com.mockdashboard.backend.authorization.resolver.EffectivePermission;
+import com.mockdashboard.backend.authorization.resolver.EffectivePermissionsResolver;
+import com.mockdashboard.backend.authorization.resolver.PostgresEffectivePermissionsResolver;
+import com.mockdashboard.backend.authorization.catalog.PermissionDefinition;
 import com.mockdashboard.backend.identity.IdentityRepository;
 import com.mockdashboard.backend.identity.IdentityService;
 import org.junit.jupiter.api.Test;

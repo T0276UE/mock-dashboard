@@ -1,5 +1,8 @@
 package com.mockdashboard.backend.databricks;
 
+import com.mockdashboard.backend.vehicles.LocalVinAccessRecord;
+import com.mockdashboard.backend.vehicles.UploadLocalVinAccessRequest;
+import com.mockdashboard.backend.vehicles.UploadLocalVinAccessResponse;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 

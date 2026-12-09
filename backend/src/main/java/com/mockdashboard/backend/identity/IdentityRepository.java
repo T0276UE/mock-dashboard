@@ -1,5 +1,7 @@
 package com.mockdashboard.backend.identity;
 
+import com.mockdashboard.backend.hierarchy.model.ManagementTreeHead;
+import com.mockdashboard.backend.hierarchy.model.ManagementTreeSnapshot;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;

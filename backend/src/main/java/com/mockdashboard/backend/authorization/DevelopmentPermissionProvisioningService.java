@@ -1,9 +1,16 @@
 package com.mockdashboard.backend.authorization;
 
 import com.mockdashboard.backend.authorization.model.DirectPermissionGrant;
-import com.mockdashboard.backend.authorization.model.PermissionDefinition;
+import com.mockdashboard.backend.authorization.catalog.PermissionDefinition;
+import com.mockdashboard.backend.authorization.resolver.EffectivePermissionsResolver;
+import com.mockdashboard.backend.authorization.development.DevelopmentPermissionAuditSnapshot;
+import com.mockdashboard.backend.authorization.development.DevelopmentProvisionedGrant;
+import com.mockdashboard.backend.authorization.development.DevelopmentProvisioningSnapshot;
 import com.mockdashboard.backend.identity.DbAppUser;
 import com.mockdashboard.backend.identity.IdentityService;
+import com.mockdashboard.backend.hierarchy.model.ManagementRelationship;
+import com.mockdashboard.backend.hierarchy.service.UserHierarchyService;
+import com.mockdashboard.backend.authorization.enforcement.PermissionAuthorizationService;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationContext;

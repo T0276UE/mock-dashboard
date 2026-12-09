@@ -1,8 +1,11 @@
 package com.mockdashboard.backend.access;
 
-import com.mockdashboard.backend.authorization.EffectivePermissionsResolver;
-import com.mockdashboard.backend.authorization.PermissionAuthorizationService;
-import com.mockdashboard.backend.authorization.UserHierarchyService;
+import com.mockdashboard.backend.authorization.enforcement.PermissionAuthorizationService;
+import com.mockdashboard.backend.authorization.resolver.EffectivePermissionsResolver;
+import com.mockdashboard.backend.customers.access.CustomerAssignmentWriteService;
+import com.mockdashboard.backend.hierarchy.service.UserHierarchyService;
+import com.mockdashboard.backend.users.service.UserManagerWriteService;
+import com.mockdashboard.backend.users.service.UserRoleWriteService;
 import com.mockdashboard.backend.config.SecurityConfig;
 import com.mockdashboard.backend.config.CsrfTokenController;
 import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;

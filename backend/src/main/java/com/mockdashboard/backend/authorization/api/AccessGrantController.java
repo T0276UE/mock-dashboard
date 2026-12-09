@@ -1,7 +1,7 @@
 package com.mockdashboard.backend.authorization.api;
 
-import com.mockdashboard.backend.authorization.AuthorizationService;
-import com.mockdashboard.backend.authorization.DelegationService;
+import com.mockdashboard.backend.authorization.legacy.AuthorizationService;
+import com.mockdashboard.backend.authorization.legacy.DelegationService;
 import com.mockdashboard.backend.authorization.model.AccessGrant;
 import com.mockdashboard.backend.authorization.model.ReplaceCustomerAccessRequest;
 import com.mockdashboard.backend.authorization.model.UpdateUserAccessRequest;

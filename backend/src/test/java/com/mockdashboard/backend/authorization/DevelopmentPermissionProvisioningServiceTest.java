@@ -1,8 +1,14 @@
 package com.mockdashboard.backend.authorization;
 
 import com.mockdashboard.backend.authorization.model.DirectPermissionGrant;
-import com.mockdashboard.backend.authorization.model.PermissionDefinition;
+import com.mockdashboard.backend.authorization.catalog.PermissionDefinition;
+import com.mockdashboard.backend.authorization.development.DevelopmentProvisionedGrant;
+import com.mockdashboard.backend.authorization.development.DevelopmentProvisioningSnapshot;
 import com.mockdashboard.backend.identity.IdentityService;
+import com.mockdashboard.backend.authorization.resolver.EffectivePermissionsResolver;
+import com.mockdashboard.backend.authorization.enforcement.PermissionAuthorizationService;
+import com.mockdashboard.backend.hierarchy.model.ManagementRelationship;
+import com.mockdashboard.backend.hierarchy.service.UserHierarchyService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

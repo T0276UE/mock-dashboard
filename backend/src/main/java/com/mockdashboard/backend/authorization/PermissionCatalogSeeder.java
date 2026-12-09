@@ -1,6 +1,6 @@
 package com.mockdashboard.backend.authorization;
 
-import com.mockdashboard.backend.authorization.model.PermissionDefinition;
+import com.mockdashboard.backend.authorization.catalog.PermissionDefinition;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

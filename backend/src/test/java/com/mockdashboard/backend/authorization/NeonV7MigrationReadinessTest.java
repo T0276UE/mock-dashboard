@@ -1,6 +1,7 @@
 package com.mockdashboard.backend.authorization;
 
-import com.mockdashboard.backend.authorization.model.PermissionDefinition;
+import com.mockdashboard.backend.authorization.catalog.ProposedDevelopmentPermissionCatalog;
+import com.mockdashboard.backend.authorization.catalog.PermissionDefinition;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
 import org.junit.jupiter.api.Test;
