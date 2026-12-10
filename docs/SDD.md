@@ -15,9 +15,10 @@ This document describes the Phase 1 MVP implementation of the AIDA Marketplace d
 - Databricks and PostgreSQL access adapters.
 - VIN upload/query endpoints and local VIN CSV tooling.
 
-**Post-MVP or not confirmed**
+**2027 MVP Features**
 - Production identity federation and external claims resolution.
-- Real ICS service integrations and product master data.
+- Compliance ICS service integrations and product master data.
+- Vehicle-Product association visibility through ICS
 - Production-grade session storage and high availability.
 - Managed CI/CD, infrastructure, observability, and disaster recovery.
 - Approved production database platform and secrets management.
