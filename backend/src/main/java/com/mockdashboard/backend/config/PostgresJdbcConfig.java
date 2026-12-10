@@ -12,6 +12,10 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Set;
+
 import org.springframework.context.annotation.Profile;
 
 @Configuration
@@ -19,10 +23,12 @@ import org.springframework.context.annotation.Profile;
 @EnableConfigurationProperties(PostgresJdbcProperties.class)
 public class PostgresJdbcConfig {
 
+    private static final Set<String> ACCEPTED_SSL_MODES = Set.of("require", "verify-ca", "verify-full");
+
     @Bean
     DataSource postgresDataSource(PostgresJdbcProperties properties) {
         if (!StringUtils.hasText(properties.getUrl())) {
-            throw new IllegalStateException("Missing PostgreSQL URL. Set DATABASE_URL_POOLED or DATABASE_URL.");
+            throw new IllegalStateException("Missing PostgreSQL URL. Set DATABASE_URL.");
         }
 
         PostgresConnectionDetails connectionDetails;
@@ -30,7 +36,7 @@ public class PostgresJdbcConfig {
             connectionDetails = parseConnectionString(properties.getUrl());
         } catch (IllegalArgumentException exception) {
             throw new IllegalStateException(
-                "Invalid PostgreSQL URL. Set DATABASE_URL_POOLED or DATABASE_URL to a valid PostgreSQL connection string.",
+                "Invalid PostgreSQL URL. Set DATABASE_URL to a valid PostgreSQL connection string.",
                 exception
             );
         }
@@ -58,6 +64,7 @@ public class PostgresJdbcConfig {
                 || uri.getRawFragment() != null) {
                 throw new IllegalArgumentException("Expected a PostgreSQL connection URI with a database.");
             }
+            requireSslMode(uri.getRawQuery());
 
             String authority = uri.getRawAuthority();
             String userInfo = uri.getRawUserInfo();
@@ -83,6 +90,25 @@ public class PostgresJdbcConfig {
             return new PostgresConnectionDetails(jdbcUrl, username, password);
         } catch (URISyntaxException exception) {
             throw new IllegalArgumentException("Malformed PostgreSQL connection URI.", exception);
+        }
+    }
+
+    private static void requireSslMode(String rawQuery) {
+        ArrayList<String> sslModes = new ArrayList<>();
+        if (rawQuery != null) {
+            for (String parameter : rawQuery.split("&")) {
+                int separator = parameter.indexOf('=');
+                String name = separator < 0 ? parameter : parameter.substring(0, separator);
+                if ("sslmode".equalsIgnoreCase(decodeUriComponent(name))) {
+                    String value = separator < 0 ? "" : parameter.substring(separator + 1);
+                    sslModes.add(decodeUriComponent(value).toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        if (sslModes.size() != 1 || !ACCEPTED_SSL_MODES.contains(sslModes.get(0))) {
+            throw new IllegalArgumentException(
+                "The PostgreSQL connection URI must specify sslmode=require, verify-ca, or verify-full."
+            );
         }
     }
 

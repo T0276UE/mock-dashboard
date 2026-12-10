@@ -5,7 +5,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 import com.mockdashboard.backend.access.AccessUser;
-import com.mockdashboard.backend.access.SessionMeResponse;
+import com.mockdashboard.backend.hierarchy.model.ManagementTreeHead;
+import com.mockdashboard.backend.hierarchy.model.ManagementTreeSnapshot;
+import com.mockdashboard.backend.identity.session.MeContextResponse;
+import com.mockdashboard.backend.identity.session.SessionMeResponse;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -13,11 +16,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -53,16 +57,50 @@ public class IdentityService {
 
     public List<AccessUser> listAccessUsers() {
         return listSelectableUsers().stream()
-            .map(user -> new AccessUser(
-                user.userId().toString(),
-                user.displayName(),
-                user.email(),
-                user.managerUserId(),
-                user.role(),
-                user.permissions(),
-                user.status()
-            ))
+            .map(IdentityService::toAccessUser)
             .toList();
+    }
+
+    public List<AccessUser> listAccessUsers(UUID organizationId) {
+        if (organizationId == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "An organization scope is required.");
+        }
+
+        Map<UUID, UUID> managerByUser = loadManagerByUser(organizationId);
+        return identityRepository.findActiveUserProfiles(organizationId).stream()
+            .map(profile -> toUserSummary(profile, managerByUser.get(profile.id())))
+            .map(IdentityService::toAccessUser)
+            .toList();
+    }
+
+    public List<AccessUser> listAccessUsers(
+        UUID organizationId,
+        Set<UUID> visibleUserIds,
+        Map<UUID, UUID> visibleManagerByUser
+    ) {
+        if (organizationId == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "An organization scope is required.");
+        }
+        if (visibleUserIds == null || visibleUserIds.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, UUID> managerByUser = visibleManagerByUser == null ? Map.of() : visibleManagerByUser;
+        return identityRepository.findActiveUserProfiles(organizationId, visibleUserIds).stream()
+            .map(profile -> toUserSummary(profile, managerByUser.get(profile.id())))
+            .map(IdentityService::toAccessUser)
+            .toList();
+    }
+
+    private static AccessUser toAccessUser(DevUserSummaryResponse user) {
+        return new AccessUser(
+            user.userId().toString(),
+            user.displayName(),
+            user.email(),
+            user.managerUserId(),
+            user.role(),
+            user.permissions(),
+            user.status()
+        );
     }
 
     public DbAppUser requireUserById(String userId) {
@@ -205,76 +243,82 @@ public class IdentityService {
         return identityRepository.findCustomerIdsForUser(parsedUserId);
     }
 
-    public List<String> replaceCustomerAccess(String userId, List<String> customerIds, UUID actorUserId) {
-        requireAdmin(actorUserId);
-        UUID parsedUserId = parseUserId(userId);
-        requireUserById(userId);
-        return identityRepository.replaceCustomerAccessForUser(parsedUserId, customerIds, actorUserId);
+    public List<String> intersectCustomerAssignments(UUID actorUserId, UUID targetUserId) {
+        if (actorUserId == null || targetUserId == null) {
+            throw new IllegalArgumentException("Actor and target user IDs are required.");
+        }
+        List<String> targetAssignments = identityRepository.findCustomerIdsForUser(targetUserId);
+        if (actorUserId.equals(targetUserId)) {
+            return targetAssignments;
+        }
+        Set<String> actorAssignments = new HashSet<>(
+            identityRepository.findCustomerIdsForUser(actorUserId)
+        );
+        return targetAssignments.stream().filter(actorAssignments::contains).toList();
     }
 
-    public DevUserSummaryResponse updateRole(String userId, String requestedRole, UUID actorUserId) {
-        requireAdmin(actorUserId);
-        UUID parsedUserId = parseUserId(userId);
-        requireUserById(userId);
-
-        String role = normalizeRole(requestedRole);
-        identityRepository.updateUserRole(parsedUserId, role);
-        DbUserProfile updated = requireUserProfile(parsedUserId);
-        return toUserSummary(updated, loadManagerByUser(updated.organizationId()).get(parsedUserId));
+    public boolean hasCustomerAssignment(UUID userId, String customerId) {
+        if (userId == null || customerId == null || customerId.isBlank()) {
+            return false;
+        }
+        return identityRepository.hasCustomerAssignment(userId, customerId.trim());
     }
 
-    public DevUserSummaryResponse updateManager(String userId, UUID managerUserId, UUID actorUserId) {
-        requireAdmin(actorUserId);
-        UUID parsedUserId = parseUserId(userId);
-        DbAppUser target = requireUserById(userId);
-
-        if (parsedUserId.equals(managerUserId)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A user cannot manage themselves.");
+    public Optional<Map<UUID, UUID>> findCurrentManagerByUser(UUID organizationId) {
+        Optional<ManagementTreeHead> head = identityRepository.findTreeHeadByOrganizationId(organizationId);
+        if (head.isEmpty()) {
+            return Optional.empty();
         }
+        Optional<ManagementTreeSnapshot> snapshot = identityRepository.findTreeSnapshot(
+            head.get().treeId(),
+            head.get().currentVersion()
+        );
+        return snapshot.map(value ->
+            Collections.unmodifiableMap(new HashMap<>(parseManagerByUser(value.structureJson())))
+        );
+    }
 
-        if (managerUserId != null) {
-            DbAppUser manager = requireUserById(managerUserId.toString());
-            if (!target.organizationId().equals(manager.organizationId())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Manager must belong to the same organization.");
-            }
-        }
+    public Set<UUID> findActiveUserIds(UUID organizationId) {
+        return identityRepository.findActiveUserIds(organizationId);
+    }
 
-        ManagementTreeHead head = identityRepository.findTreeHeadByOrganizationId(target.organizationId())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No management tree configured for organization."));
+    public Map<UUID, String> findUserStatuses(UUID organizationId) {
+        return identityRepository.findUserStatuses(organizationId);
+    }
+
+    public DevUserSummaryResponse buildRoleUpdateSummary(UUID userId) {
+        DbUserProfile updated = requireUserProfile(userId);
+        return toUserSummary(updated, loadManagerByUser(updated.organizationId()).get(userId));
+    }
+
+    public DevUserSummaryResponse publishManagerChange(
+        UUID organizationId,
+        UUID targetUserId,
+        UUID managerUserId,
+        UUID actorUserId
+    ) {
+        ManagementTreeHead head = identityRepository.findTreeHeadByOrganizationId(organizationId)
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "The management hierarchy is unavailable."
+            ));
         ManagementTreeSnapshot snapshot = identityRepository.findTreeSnapshot(head.treeId(), head.currentVersion())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Management tree snapshot not found."));
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "The current management hierarchy is unavailable."
+            ));
 
         Map<UUID, UUID> managerByUser = parseManagerByUser(snapshot.structureJson());
-        if (Objects.equals(managerByUser.get(parsedUserId), managerUserId)) {
-            return toUserSummary(requireUserProfile(parsedUserId), managerUserId);
-        }
-
-        identityRepository.findActiveUserProfiles().stream()
-            .filter(profile -> target.organizationId().equals(profile.organizationId()))
-            .forEach(profile -> managerByUser.putIfAbsent(profile.id(), null));
-        managerByUser.put(parsedUserId, managerUserId);
-
-        // Walking from the changed node detects assigning it beneath one of its descendants.
-        buildPathToRoot(parsedUserId, managerByUser);
-
-        String structureJson = replaceManagerMap(snapshot.structureJson(), managerByUser);
+        managerByUser.put(targetUserId, managerUserId);
         identityRepository.publishManagementTreeSnapshot(
             head.treeId(),
             head.currentVersion(),
-            structureJson,
+            replaceManagerMap(snapshot.structureJson(), managerByUser),
             snapshot.schemaVersion(),
             actorUserId,
-            "Reassigned manager for user " + parsedUserId
+            "Reassigned manager for user " + targetUserId
         );
-
-        return toUserSummary(requireUserProfile(parsedUserId), managerUserId);
-    }
-
-    public void requireAdmin(UUID userId) {
-        DbUserProfile profile = requireUserProfile(userId);
-        if (!"admin".equals(normalizeRole(profile.role()))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator role required.");
-        }
+        return buildRoleUpdateSummary(targetUserId);
     }
 
     public DbUserProfile requireUserProfile(UUID userId) {

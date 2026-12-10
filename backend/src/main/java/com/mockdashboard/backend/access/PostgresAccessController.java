@@ -1,17 +1,24 @@
 package com.mockdashboard.backend.access;
 
 import com.mockdashboard.backend.identity.DevUserSummaryResponse;
+import com.mockdashboard.backend.authorization.enforcement.PermissionAuthorizationService;
+import com.mockdashboard.backend.customers.access.CustomerAssignmentWriteService;
+import com.mockdashboard.backend.customers.access.UpdateUserCustomersRequest;
+import com.mockdashboard.backend.identity.AuthenticatedMarketplaceUserService;
 import com.mockdashboard.backend.identity.IdentityService;
+import com.mockdashboard.backend.identity.session.SessionMeResponse;
+import com.mockdashboard.backend.users.model.UpdateUserRoleRequest;
+import com.mockdashboard.backend.users.model.UpdateUserManagerRequest;
+import com.mockdashboard.backend.users.service.UserManagerWriteService;
+import com.mockdashboard.backend.users.service.UserRoleWriteService;
 import jakarta.validation.Valid;
 import org.springframework.context.annotation.Profile;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.UUID;
@@ -21,24 +28,52 @@ import java.util.UUID;
 public class PostgresAccessController {
 
     private final IdentityService identityService;
+    private final AuthenticatedMarketplaceUserService authenticatedUserService;
+    private final PermissionAuthorizationService permissionAuthorizationService;
+    private final CustomerAssignmentWriteService customerAssignmentWriteService;
+    private final UserRoleWriteService userRoleWriteService;
+    private final UserManagerWriteService userManagerWriteService;
 
-    public PostgresAccessController(IdentityService identityService) {
+    public PostgresAccessController(
+        IdentityService identityService,
+        AuthenticatedMarketplaceUserService authenticatedUserService,
+        PermissionAuthorizationService permissionAuthorizationService,
+        CustomerAssignmentWriteService customerAssignmentWriteService,
+        UserRoleWriteService userRoleWriteService,
+        UserManagerWriteService userManagerWriteService
+    ) {
         this.identityService = identityService;
+        this.authenticatedUserService = authenticatedUserService;
+        this.permissionAuthorizationService = permissionAuthorizationService;
+        this.customerAssignmentWriteService = customerAssignmentWriteService;
+        this.userRoleWriteService = userRoleWriteService;
+        this.userManagerWriteService = userManagerWriteService;
     }
 
     @GetMapping("/api/v1/session/me")
     public SessionMeResponse getSessionMe(Authentication authentication) {
-        return identityService.buildSession(currentUserId(authentication));
+        return identityService.buildSession(authenticatedUserService.requireCurrentUser(authentication).userId());
     }
 
     @GetMapping("/api/v1/users")
-    public List<AccessUser> getUsers() {
-        return identityService.listAccessUsers();
+    public List<AccessUser> getUsers(Authentication authentication) {
+        var caller = permissionAuthorizationService.requireCurrentOrganizationPermission(
+            authentication,
+            "users:read"
+        );
+        var visibleUsers = permissionAuthorizationService.visibleUsers(caller);
+        return identityService.listAccessUsers(
+            caller.organizationId(),
+            visibleUsers.userIds(),
+            visibleUsers.managerByUser()
+        );
     }
 
     @GetMapping("/api/v1/users/{userId}/customers")
-    public List<String> getUserCustomers(@PathVariable String userId) {
-        return identityService.getCustomerAccess(userId);
+    public List<String> getUserCustomers(@PathVariable UUID userId, Authentication authentication) {
+        var target = permissionAuthorizationService.requireCustomerAccessReadTarget(authentication, userId);
+        var actor = authenticatedUserService.requireCurrentUser(authentication);
+        return identityService.intersectCustomerAssignments(actor.userId(), target.id());
     }
 
     @PutMapping("/api/v1/users/{userId}/customers")
@@ -47,7 +82,7 @@ public class PostgresAccessController {
         @Valid @RequestBody UpdateUserCustomersRequest request,
         Authentication authentication
     ) {
-        return identityService.replaceCustomerAccess(userId, request.customerIds(), currentUserId(authentication));
+        return customerAssignmentWriteService.replaceCustomerAssignments(userId, request.customerIds(), authentication);
     }
 
     @PutMapping("/api/v1/users/{userId}/role")
@@ -56,7 +91,11 @@ public class PostgresAccessController {
         @Valid @RequestBody UpdateUserRoleRequest request,
         Authentication authentication
     ) {
-        return identityService.updateRole(userId, request.role(), currentUserId(authentication));
+        return userRoleWriteService.updateRole(
+            userId,
+            request.role(),
+            authentication
+        );
     }
 
     @PutMapping("/api/v1/users/{userId}/manager")
@@ -65,18 +104,10 @@ public class PostgresAccessController {
         @RequestBody UpdateUserManagerRequest request,
         Authentication authentication
     ) {
-        return identityService.updateManager(userId, request.managerUserId(), currentUserId(authentication));
-    }
-
-    private UUID currentUserId(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated() || authentication.getName() == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "No authenticated session.");
-        }
-
-        try {
-            return UUID.fromString(authentication.getName());
-        } catch (IllegalArgumentException exception) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid authenticated principal.");
-        }
+        return userManagerWriteService.updateManager(
+            userId,
+            request.managerUserId(),
+            authentication
+        );
     }
 }

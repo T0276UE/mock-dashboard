@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 @Repository
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class PermissionRepository {
 
     private final NamedParameterJdbcTemplate jdbc;

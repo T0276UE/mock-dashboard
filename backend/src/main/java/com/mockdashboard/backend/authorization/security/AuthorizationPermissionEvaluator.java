@@ -1,6 +1,6 @@
 package com.mockdashboard.backend.authorization.security;
 
-import com.mockdashboard.backend.authorization.AuthorizationService;
+import com.mockdashboard.backend.authorization.legacy.AuthorizationService;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.access.PermissionEvaluator;
 import org.springframework.security.core.Authentication;
@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import java.io.Serializable;
 
 @Component
-@Profile("!postgres")
+@Profile("local & !postgres & !production")
 public class AuthorizationPermissionEvaluator implements PermissionEvaluator {
 
     private final AuthorizationService authorizationService;
