@@ -441,6 +441,53 @@ class DevelopmentPermissionProvisioningServiceTest {
         );
     }
 
+    @Test
+    void demoProfilePlanSeparatesAdministratorManagerOperatorAndRestrictedAccess() {
+        UUID aliceId = UUID.fromString("10000000-0000-0000-0000-000000000001");
+        UUID bobId = UUID.fromString("10000000-0000-0000-0000-000000000002");
+        UUID evaId = UUID.fromString("10000000-0000-0000-0000-000000000003");
+        UUID jadeId = UUID.fromString("10000000-0000-0000-0000-000000000004");
+
+        List<DevelopmentPermissionProvisioningService.ProfileGrantSpec> plan =
+            DevelopmentPermissionProvisioningService.buildDemoProfileGrantPlan(
+                aliceId,
+                bobId,
+                evaId,
+                jadeId,
+                ORGANIZATION_ID,
+                Map.of(
+                    aliceId, List.of("CUST-A", "CUST-B"),
+                    bobId, List.of("CUST-A"),
+                    evaId, List.of("CUST-B"),
+                    jadeId, List.of()
+                )
+            );
+
+        assertThat(plan).anySatisfy(grant -> {
+            assertThat(grant.userId()).isEqualTo(aliceId);
+            assertThat(grant.permissionCode()).isEqualTo("users:manager:update");
+            assertThat(grant.scopeType()).isEqualTo("organization");
+            assertThat(grant.scopeId()).isEqualTo(ORGANIZATION_ID.toString());
+        });
+        assertThat(plan).anySatisfy(grant -> {
+            assertThat(grant.userId()).isEqualTo(bobId);
+            assertThat(grant.permissionCode()).isEqualTo("vehicles:upload");
+            assertThat(grant.scopeId()).isEqualTo("CUST-A");
+        });
+        assertThat(plan).anySatisfy(grant -> {
+            assertThat(grant.userId()).isEqualTo(evaId);
+            assertThat(grant.permissionCode()).isEqualTo("customer-access:update");
+            assertThat(grant.scopeType()).isEqualTo("organization");
+        });
+        assertThat(plan.stream().filter(grant -> evaId.equals(grant.userId())))
+            .extracting(DevelopmentPermissionProvisioningService.ProfileGrantSpec::permissionCode)
+            .doesNotContain("vehicles:upload");
+        assertThat(plan.stream().filter(grant -> jadeId.equals(grant.userId())))
+            .extracting(DevelopmentPermissionProvisioningService.ProfileGrantSpec::permissionCode)
+            .containsExactlyInAnyOrder("dashboard:view", "profile:read", "products:read");
+        assertThat(plan).doesNotHaveDuplicates();
+    }
+
     private DirectPermissionGrant directGrant(long id, String code, String scopeType, String scopeId) {
         return new DirectPermissionGrant(
             id,
