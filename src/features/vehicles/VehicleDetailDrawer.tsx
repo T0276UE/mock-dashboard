@@ -6,10 +6,12 @@ import { activityColors, drawerWidth } from './vehiclePageData';
 interface VehicleDetailDrawerProps {
   vehicle: Vehicle | null;
   isOpen: boolean;
+  canReadProducts: boolean;
+  canAssignProducts: boolean;
   onAddProducts: (vehicleId: string) => void;
 }
 
-export default function VehicleDetailDrawer({ vehicle, isOpen, onAddProducts }: VehicleDetailDrawerProps) {
+export default function VehicleDetailDrawer({ vehicle, isOpen, canReadProducts, canAssignProducts, onAddProducts }: VehicleDetailDrawerProps) {
   const customer = vehicle ? customers.find((entry) => entry.customerId === vehicle.customerId) : null;
 
   return (
@@ -61,9 +63,11 @@ export default function VehicleDetailDrawer({ vehicle, isOpen, onAddProducts }: 
                 </span>
                 <span style={{ fontSize: 12, color: '#6b7280' }}>Last seen {vehicle.lastSeen}</span>
               </div>
-              <button
+              {canReadProducts && <button
                 type="button"
                 onClick={() => onAddProducts(vehicle.vehicleId)}
+                disabled={!canAssignProducts}
+                title="Product assignment is not available in the current permission catalog"
                 style={{
                   marginTop: 12,
                   padding: '7px 12px',
@@ -73,11 +77,12 @@ export default function VehicleDetailDrawer({ vehicle, isOpen, onAddProducts }: 
                   color: '#1d4ed8',
                   fontSize: 12,
                   fontWeight: 700,
-                  cursor: 'pointer',
+                  cursor: canAssignProducts ? 'pointer' : 'not-allowed',
+                  opacity: canAssignProducts ? 1 : 0.55,
                 }}
               >
                 Add products
-              </button>
+              </button>}
             </div>
 
             <div style={{ border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', background: '#fff' }}>
@@ -127,7 +132,7 @@ export default function VehicleDetailDrawer({ vehicle, isOpen, onAddProducts }: 
                   { label: 'Health score', value: `${vehicle.healthScore ?? 0}` },
                   { label: 'Status', value: vehicle.activity },
                   { label: 'Telemetry', value: vehicle.activity === 'Online' ? 'Live stream' : 'No live feed' },
-                  { label: 'Products', value: `${vehicle.products.length} assigned` },
+                  ...(canReadProducts ? [{ label: 'Products', value: `${vehicle.products.length} assigned` }] : []),
                 ].map((item) => (
                   <div key={item.label} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 12 }}>
                     <div style={{ fontSize: 11, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.8 }}>{item.label}</div>
@@ -137,10 +142,10 @@ export default function VehicleDetailDrawer({ vehicle, isOpen, onAddProducts }: 
               </div>
             </div>
 
-            <div>
+            {canReadProducts && <div>
               <div style={{ fontSize: 12, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 1.1, marginBottom: 8 }}>Assigned products</div>
               <ProductTagTooltip products={vehicle.products} columnCount={1} />
-            </div>
+            </div>}
 
             {customer && (
               <div style={{ marginTop: 'auto', paddingTop: 8, borderTop: '1px solid #e5e7eb' }}>

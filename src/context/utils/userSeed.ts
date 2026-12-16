@@ -1,5 +1,5 @@
 import type { SessionUser, User } from '../UserContext';
-import { DEFAULT_ROLE_PERMISSIONS } from '../../features/management/components/rolePermissions';
+import { PERMISSIONS } from '../../navigation/permissions';
 
 export interface SeedCustomerAccessRecord {
   user_id: string;
@@ -8,6 +8,31 @@ export interface SeedCustomerAccessRecord {
 
 type SeedUserBase = Omit<SessionUser, 'managed_customer_ids'>;
 
+// Explicit local-demo grants. These are intentionally user-specific and are never
+// merged into a backend session or inferred from a role.
+const LOCAL_DEMO_GRANTS: Record<string, string[]> = {
+  'USR-001': Object.values(PERMISSIONS),
+  'USR-002': [
+    PERMISSIONS.dashboardView,
+    PERMISSIONS.customersRead,
+    PERMISSIONS.customerAccessRead,
+    PERMISSIONS.vehiclesRead,
+    PERMISSIONS.vehiclesUpload,
+    PERMISSIONS.productsRead,
+    PERMISSIONS.usersRead,
+  ],
+  'USR-003': [PERMISSIONS.dashboardView, PERMISSIONS.customersRead, PERMISSIONS.productsRead],
+  'USR-004': [PERMISSIONS.dashboardView, PERMISSIONS.vehiclesRead],
+  'USR-005': [
+    PERMISSIONS.dashboardView,
+    PERMISSIONS.customersRead,
+    PERMISSIONS.customerAccessRead,
+    PERMISSIONS.vehiclesRead,
+    PERMISSIONS.productsRead,
+    PERMISSIONS.usersRead,
+  ],
+};
+
 const seedUsersBase: SeedUserBase[] = [
   {
     user_id: 'USR-001',
@@ -15,7 +40,7 @@ const seedUsersBase: SeedUserBase[] = [
     email: 'alice@example.com',
     manager_user_id: null,
     role: 'admin',
-    permissions: DEFAULT_ROLE_PERMISSIONS.admin,
+    permissions: LOCAL_DEMO_GRANTS['USR-001'],
     status: 'active',
   },
   {
@@ -23,8 +48,8 @@ const seedUsersBase: SeedUserBase[] = [
     name: 'Bob Stone',
     email: 'bob@example.com',
     manager_user_id: 'USR-001',
-    role: 'sysadmin',
-    permissions: DEFAULT_ROLE_PERMISSIONS.sysadmin,
+    role: 'user',
+    permissions: LOCAL_DEMO_GRANTS['USR-002'],
     status: 'active',
   },
   {
@@ -33,7 +58,7 @@ const seedUsersBase: SeedUserBase[] = [
     email: 'carol@example.com',
     manager_user_id: 'USR-001',
     role: 'user',
-    permissions: DEFAULT_ROLE_PERMISSIONS.user,
+    permissions: LOCAL_DEMO_GRANTS['USR-003'],
     status: 'active',
   },
   {
@@ -42,7 +67,7 @@ const seedUsersBase: SeedUserBase[] = [
     email: 'david@example.com',
     manager_user_id: 'USR-002',
     role: 'user',
-    permissions: ['dashboard:view', 'vehicles:view'],
+    permissions: LOCAL_DEMO_GRANTS['USR-004'],
     status: 'pending',
   },
   {
@@ -51,7 +76,7 @@ const seedUsersBase: SeedUserBase[] = [
     email: 'eva@example.com',
     manager_user_id: null,
     role: 'admin',
-    permissions: DEFAULT_ROLE_PERMISSIONS.admin,
+    permissions: LOCAL_DEMO_GRANTS['USR-005'],
     status: 'active',
   },
 ];
@@ -103,7 +128,7 @@ export function toSessionUser(user: User | null): SessionUser | null {
     email: user.email,
     manager_user_id: user.manager_user_id ?? null,
     role: 'user',
-    permissions: DEFAULT_ROLE_PERMISSIONS.user,
+    permissions: [],
     status: 'active',
     managed_customer_ids: [],
   };

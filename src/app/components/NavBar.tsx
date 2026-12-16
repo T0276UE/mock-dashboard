@@ -1,7 +1,6 @@
 import React from 'react';
 import { routes } from '../../navigation/routes';
 import { hasAccess } from '../../navigation/permissions';
-import type { Role } from '../../navigation/types';
 import landingPageIcon from '../../assets/landingPageIcon.svg';
 import customersIcon from '../../assets/customersIcon.svg';
 import productsIcon from '../../assets/productsIcon.svg';
@@ -12,7 +11,6 @@ import { navigateTo } from '../../services/navigationService';
 import '../../navigation/nav.css';
 
 export interface NavBarProps {
-  userRoles?: Role[];
   userPermissions?: string[];
   expanded: boolean;
   onHoverChange: (hovered: boolean) => void;
@@ -21,14 +19,13 @@ export interface NavBarProps {
 }
 
 export const NavBar: React.FC<NavBarProps> = ({
-  userRoles = ['user'],
   userPermissions = [],
   expanded,
   onHoverChange,
   onTogglePinned,
   pinned,
 }) => {
-  const visible = routes.filter((r) => !r.hideFromNavigation && hasAccess(userRoles, userPermissions, r));
+  const visible = routes.filter((r) => !r.hideFromNavigation && hasAccess(userPermissions, r));
   const routeIcons: Record<string, string> = {
     dashboard: landingPageIcon,
     customers: customersIcon,

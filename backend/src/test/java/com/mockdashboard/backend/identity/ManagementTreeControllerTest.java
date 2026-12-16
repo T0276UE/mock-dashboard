@@ -1,5 +1,6 @@
 package com.mockdashboard.backend.identity;
 
+import com.mockdashboard.backend.authorization.enforcement.PermissionAuthorizationService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +31,9 @@ class ManagementTreeControllerTest {
     @MockitoBean
     private IdentityService identityService;
 
+    @MockitoBean
+    private PermissionAuthorizationService permissionAuthorizationService;
+
     @AfterEach
     void clearSecurityContext() {
         SecurityContextHolder.clearContext();
@@ -42,6 +46,8 @@ class ManagementTreeControllerTest {
 
         UsernamePasswordAuthenticationToken authentication =
             new UsernamePasswordAuthenticationToken(viewerId.toString(), null, List.of());
+        when(permissionAuthorizationService.requireCurrentOrganizationPermission(authentication, "users:read"))
+            .thenReturn(new AuthenticatedMarketplaceUser(user(viewerId)));
 
         ManagementTreeNodeResponse root = new ManagementTreeNodeResponse(
             viewerId,
@@ -76,7 +82,23 @@ class ManagementTreeControllerTest {
 
     @Test
     void getManagementTree_requiresAuthenticatedPrincipal() throws Exception {
+        when(permissionAuthorizationService.requireCurrentOrganizationPermission(null, "users:read"))
+            .thenThrow(new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNAUTHORIZED,
+                "A valid authenticated user is required."
+            ));
+
         mockMvc.perform(get("/api/v1/management-tree"))
             .andExpect(status().isUnauthorized());
+    }
+
+    private DbAppUser user(UUID userId) {
+        return new DbAppUser(
+            userId,
+            UUID.fromString("11111111-1111-1111-1111-111111111111"),
+            "Manager",
+            "manager@example.com",
+            "ACTIVE"
+        );
     }
 }

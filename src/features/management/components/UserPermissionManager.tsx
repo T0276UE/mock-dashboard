@@ -7,6 +7,9 @@ import {
   replaceUserManager,
   type ManagementTreeNodeResponse,
 } from '../../../services/backendApi';
+import { hasPermission, PERMISSIONS } from '../../../navigation/permissions';
+import RoleSelector from './RoleSelector';
+import type { Role } from '../../../navigation/types';
 import './UserPermissionManager.css';
 
 type ManagementTab = 'permissions' | 'customers' | 'tree';
@@ -20,14 +23,18 @@ interface HierarchyNode {
 }
 
 const PERMISSION_COLUMNS = [
-  { key: 'vehicles:view', label: 'View' },
-  { key: 'vehicles:upload', label: 'Upload' },
-  { key: 'vehicles:approve', label: 'Approve' },
-  { key: 'products:view', label: 'View' },
-  { key: 'products:assign', label: 'Assign' },
-  { key: 'customers:view', label: 'View' },
-  { key: 'customers:edit', label: 'Edit' },
-  { key: 'customers:export', label: 'Export' },
+  { key: PERMISSIONS.dashboardView, label: 'Dashboard' },
+  { key: PERMISSIONS.profileRead, label: 'Profile read' },
+  { key: PERMISSIONS.profileUpdate, label: 'Profile update' },
+  { key: PERMISSIONS.customersRead, label: 'Customers' },
+  { key: PERMISSIONS.customerAccessRead, label: 'Access read' },
+  { key: PERMISSIONS.customerAccessUpdate, label: 'Access update' },
+  { key: PERMISSIONS.vehiclesRead, label: 'Vehicles' },
+  { key: PERMISSIONS.vehiclesUpload, label: 'Upload' },
+  { key: PERMISSIONS.productsRead, label: 'Products' },
+  { key: PERMISSIONS.usersRead, label: 'Users' },
+  { key: PERMISSIONS.usersRoleUpdate, label: 'Role update' },
+  { key: PERMISSIONS.usersManagerUpdate, label: 'Manager update' },
 ] as const;
 
 function getInitials(name: string) {
@@ -71,7 +78,7 @@ function buildHierarchy(users: SessionUser[], rootUser: SessionUser | undefined)
 
 function mapBackendHierarchy(node: ManagementTreeNodeResponse, users: SessionUser[]): HierarchyNode {
   const localUser = users.find((user) => user.user_id === node.userId);
-  const role: SessionUser['role'] = node.role === 'admin' || node.role === 'sysadmin' ? node.role : 'user';
+  const role: SessionUser['role'] = node.role === 'admin' ? 'admin' : 'user';
   const status: SessionUser['status'] = node.status === 'pending' || node.status === 'inactive' ? node.status : 'active';
   return {
     user: {
@@ -99,16 +106,23 @@ function flattenHierarchy(root: HierarchyNode | null): HierarchyNode[] {
 
 export function UserPermissionManager() {
   const {
-    users, currentUser, setUserAccessProfile, grantCustomerAccessToUser, revokeCustomerAccessFromUser,
-    isSyncingAccess, syncError,
+    users, currentUser, session, isLoading, setUserAccessProfile, grantCustomerAccessToUser,
+    revokeCustomerAccessFromUser, isSyncingAccess, syncError,
   } = useUser();
-  const isAdministrator = currentUser?.role === 'admin' || currentUser?.role === 'sysadmin';
-  const [activeTab, setActiveTab] = useState<ManagementTab>(isAdministrator ? 'permissions' : 'customers');
+  const isAdministrator = currentUser?.role === 'admin';
+  const canReadCustomerAccess = hasPermission(currentUser?.permissions, PERMISSIONS.customerAccessRead);
+  const canUpdateCustomerAccess = canReadCustomerAccess
+    && hasPermission(currentUser?.permissions, PERMISSIONS.customerAccessUpdate);
+  const canUpdateRoles = hasPermission(currentUser?.permissions, PERMISSIONS.usersRoleUpdate);
+  const canUpdateManagers = hasPermission(currentUser?.permissions, PERMISSIONS.usersManagerUpdate);
+  const canUpdateUserDetails = canUpdateRoles || canUpdateManagers;
+  const [activeTab, setActiveTab] = useState<ManagementTab>(
+    isAdministrator || !canReadCustomerAccess ? 'permissions' : 'customers',
+  );
   const [search, setSearch] = useState('');
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [draftPermissions, setDraftPermissions] = useState<Record<string, string[]>>({});
   const [draftCustomers, setDraftCustomers] = useState<Record<string, string[]>>({});
   const [dirtyUsers, setDirtyUsers] = useState<Set<string>>(new Set());
   const [maximumDepth, setMaximumDepth] = useState(isAdministrator ? 3 : 2);
@@ -116,6 +130,7 @@ export function UserPermissionManager() {
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [selectedTreeUserId, setSelectedTreeUserId] = useState<string | null>(null);
   const [editingReportingLines, setEditingReportingLines] = useState(false);
+  const [draftRole, setDraftRole] = useState<Role>('user');
   const [draftManagerId, setDraftManagerId] = useState('');
   const [confirmingManager, setConfirmingManager] = useState(false);
   const [managerSaving, setManagerSaving] = useState(false);
@@ -128,17 +143,16 @@ export function UserPermissionManager() {
   useEffect(() => {
     // This reset intentionally synchronizes tab/display state to a switched login context.
     // oxlint-disable-next-line react/set-state-in-effect
-    setActiveTab(isAdministrator ? 'permissions' : 'customers');
+    setActiveTab(isAdministrator || !canReadCustomerAccess ? 'permissions' : 'customers');
     setSearch('');
     setMaximumDepth(isAdministrator ? 3 : 2);
     setSelectedTreeUserId(null);
     setEditingReportingLines(false);
-  }, [currentUser?.user_id, isAdministrator]);
+  }, [canReadCustomerAccess, currentUser?.user_id, isAdministrator]);
 
   useEffect(() => {
     // Drafts must be replaced when the shared user snapshot is refreshed from the backend.
     // oxlint-disable-next-line react/set-state-in-effect
-    setDraftPermissions(Object.fromEntries(users.map((user) => [user.user_id, [...user.permissions]])));
     setDraftCustomers(Object.fromEntries(users.map((user) => [user.user_id, [...user.managed_customer_ids]])));
     setDirtyUsers(new Set());
   }, [users]);
@@ -155,6 +169,12 @@ export function UserPermissionManager() {
   const selectedTreeUser = selectedTreeNode?.user;
   const selectedManager = users.find((user) => user.user_id === selectedTreeUser?.manager_user_id);
   const selectedReports = selectedTreeNode?.children.map((child) => child.user) ?? [];
+  const currentActorTreeNode = hierarchyUsers.find((node) => node.user.user_id === currentUser?.user_id) ?? null;
+  const actorSubtree = flattenHierarchy(currentActorTreeNode);
+  const editableTargetIds = new Set(actorSubtree.slice(1).map((node) => node.user.user_id));
+  const selectedTargetIsEditable = Boolean(
+    selectedTreeUser && editableTargetIds.has(selectedTreeUser.user_id),
+  );
 
   const scopedUsers = useMemo(() => {
     if (!currentUser) return [];
@@ -167,22 +187,13 @@ export function UserPermissionManager() {
     return term ? scopedUsers.filter((user) => `${user.name} ${user.email}`.toLowerCase().includes(term)) : scopedUsers;
   }, [scopedUsers, search]);
   const visibleCustomers = useMemo(() => {
-    if (isAdministrator) return customers.slice(0, 6);
     const available = new Set(currentUser?.managed_customer_ids ?? []);
-    const scoped = customers.filter((customer) => available.has(customer.customerId));
-    return (scoped.length ? scoped : customers).slice(0, 4);
+    return customers.filter((customer) => available.has(customer.customerId)).slice(0, isAdministrator ? 6 : 4);
   }, [currentUser?.managed_customer_ids, isAdministrator]);
 
   const markDirty = (userId: string) => setDirtyUsers((current) => new Set(current).add(userId));
-  const togglePermission = (userId: string, permission: string) => {
-    setDraftPermissions((current) => {
-      const next = new Set(current[userId] ?? []);
-      if (next.has(permission)) next.delete(permission); else next.add(permission);
-      return { ...current, [userId]: [...next] };
-    });
-    markDirty(userId);
-  };
   const toggleCustomer = (userId: string, customerId: string) => {
+    if (!canUpdateCustomerAccess) return;
     setDraftCustomers((current) => {
       const next = new Set(current[userId] ?? []);
       if (next.has(customerId)) next.delete(customerId); else next.add(customerId);
@@ -191,7 +202,6 @@ export function UserPermissionManager() {
     markDirty(userId);
   };
   const discardChanges = () => {
-    setDraftPermissions(Object.fromEntries(users.map((user) => [user.user_id, [...user.permissions]])));
     setDraftCustomers(Object.fromEntries(users.map((user) => [user.user_id, [...user.managed_customer_ids]])));
     setDirtyUsers(new Set());
     setActionError(null);
@@ -207,7 +217,6 @@ export function UserPermissionManager() {
         const previous = new Set(user.managed_customer_ids);
         for (const customerId of nextCustomers.filter((id) => !previous.has(id))) await grantCustomerAccessToUser(userId, customerId);
         for (const customerId of user.managed_customer_ids.filter((id) => !nextCustomers.includes(id))) await revokeCustomerAccessFromUser(userId, customerId);
-        setUserAccessProfile(userId, { permissions: draftPermissions[userId] ?? [] });
       }
       setDirtyUsers(new Set());
       setSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -218,12 +227,13 @@ export function UserPermissionManager() {
     }
   };
   const beginReportingEdit = () => {
-    if (!selectedTreeUser) return;
+    if (!selectedTreeUser || !canUpdateUserDetails || !selectedTargetIsEditable) return;
+    setDraftRole(selectedTreeUser.role);
     setDraftManagerId(selectedTreeUser.manager_user_id ?? '');
     setEditingReportingLines(true);
   };
   const loadBackendHierarchy = async () => {
-    if (!currentUser || !isBackendSessionEnabled()) return;
+    if (!currentUser || isLoading || !session?.isAuthenticated || !isBackendSessionEnabled()) return;
     setHierarchyLoading(true);
     setHierarchyError(null);
     try {
@@ -241,7 +251,7 @@ export function UserPermissionManager() {
 
   useEffect(() => {
     let active = true;
-    if (!currentUser || !isBackendSessionEnabled()) {
+    if (!currentUser || isLoading || !session?.isAuthenticated || !isBackendSessionEnabled()) {
       // Clearing a remote snapshot is intentional when switching to demo/local mode.
       // oxlint-disable-next-line react/set-state-in-effect
       setBackendHierarchy(null);
@@ -264,18 +274,29 @@ export function UserPermissionManager() {
       if (active) setHierarchyLoading(false);
     });
     return () => { active = false; };
-  }, [currentUser, maximumDepth, users]);
+  }, [currentUser, isLoading, maximumDepth, session?.isAuthenticated, users]);
 
   const applyManagerChange = async () => {
-    if (!selectedTreeUser) return;
+    if (!selectedTreeUser || !canUpdateUserDetails || !selectedTargetIsEditable) return;
     setManagerSaving(true);
     setActionError(null);
     try {
       const managerUserId = draftManagerId || null;
-      if (isBackendSessionEnabled()) {
+      const managerChanged = managerUserId !== (selectedTreeUser.manager_user_id ?? null);
+      const roleChanged = draftRole !== selectedTreeUser.role;
+      if (managerChanged && !canUpdateManagers) {
+        throw new Error('Your session cannot update reporting lines.');
+      }
+      if (roleChanged && !canUpdateRoles) {
+        throw new Error('Your session cannot update user roles.');
+      }
+      if (managerChanged && isBackendSessionEnabled()) {
         await replaceUserManager(selectedTreeUser.user_id, { managerUserId });
       }
-      setUserAccessProfile(selectedTreeUser.user_id, { manager_user_id: managerUserId });
+      await setUserAccessProfile(selectedTreeUser.user_id, {
+        ...(roleChanged ? { role: draftRole } : {}),
+        ...(managerChanged ? { manager_user_id: managerUserId } : {}),
+      });
       setEditingReportingLines(false);
       setConfirmingManager(false);
       setSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -288,10 +309,16 @@ export function UserPermissionManager() {
     }
   };
 
-  const managerOptions = users.filter((user) => user.user_id !== selectedTreeUser?.user_id);
-  const tabs: Array<{ id: ManagementTab; label: string }> = isAdministrator
-    ? [{ id: 'permissions', label: 'Permissions' }, { id: 'customers', label: 'Customer access' }, { id: 'tree', label: 'Management tree' }]
-    : [{ id: 'customers', label: 'Customer access' }, { id: 'permissions', label: 'Permissions overview' }, { id: 'tree', label: 'Management tree' }];
+  const invalidManagerIds = new Set(flattenHierarchy(selectedTreeNode ?? null).map((node) => node.user.user_id));
+  const managerOptions = actorSubtree
+    .map((node) => node.user)
+    .filter((user) => !invalidManagerIds.has(user.user_id));
+  const tabs: Array<{ id: ManagementTab; label: string }> = [
+    ...(isAdministrator ? [{ id: 'permissions' as const, label: 'Permissions' }] : []),
+    ...(canReadCustomerAccess ? [{ id: 'customers' as const, label: 'Customer access' }] : []),
+    ...(!isAdministrator ? [{ id: 'permissions' as const, label: 'Permissions overview' }] : []),
+    { id: 'tree', label: 'Management tree' },
+  ];
 
   return (
     <section className="um-workspace">
@@ -309,30 +336,30 @@ export function UserPermissionManager() {
       {hierarchyError && <div className="um-alert um-alert-warning">Live hierarchy unavailable. Showing the local user snapshot. {hierarchyError}</div>}
 
       {activeTab === 'permissions' && (
-        <MatrixCard title={isAdministrator ? 'Permissions' : 'Permissions overview'} description={isAdministrator ? 'Grant access by resource and action to users in your reporting hierarchy.' : 'Effective resource permissions for you and your direct reports.'} badge={isAdministrator ? 'Hierarchy scope' : 'Read only'} footerLeft={`${filteredUsers.length} users · ${isAdministrator ? 'Recently viewed' : 'You and direct reports'}`} footerRight="Permission keys use resource:access">
+        <MatrixCard title="Effective permissions" description="Read-only permissions resolved by the backend for users in your visible reporting hierarchy." badge="Backend resolved" footerLeft={`${filteredUsers.length} users · ${isAdministrator ? 'Recently viewed' : 'You and direct reports'}`} footerRight="Permission grants are managed by the authorization service">
           <table className="um-matrix um-permission-matrix">
-            <thead><tr className="um-resource-row"><th>User</th><th colSpan={3}>Vehicles</th><th colSpan={2}>Products</th><th colSpan={3}>Customers</th></tr><tr><th>{isAdministrator ? 'Recently viewed' : 'You and direct reports'}</th>{PERMISSION_COLUMNS.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead>
+            <thead><tr><th>{isAdministrator ? 'Recently viewed' : 'You and direct reports'}</th>{PERMISSION_COLUMNS.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead>
             <tbody>{filteredUsers.map((user) => <tr key={user.user_id} className={user.user_id === currentUser?.user_id ? 'current' : ''}><td><PersonCell user={user} /></td>{PERMISSION_COLUMNS.map((column) => {
-              const checked = (draftPermissions[user.user_id] ?? []).includes(column.key);
-              return <td key={column.key}>{!isAdministrator ? <span className={checked ? 'um-granted' : 'um-absent'}>{checked ? 'Granted' : '—'}</span> : <input type="checkbox" checked={checked} onChange={() => togglePermission(user.user_id, column.key)} aria-label={`${column.key} for ${user.name}`} />}</td>;
+              const granted = user.permissions.includes(column.key);
+              return <td key={column.key}><span className={granted ? 'um-granted' : 'um-absent'}>{granted ? 'Granted' : '—'}</span></td>;
             })}</tr>)}</tbody>
           </table>
         </MatrixCard>
       )}
 
-      {activeTab === 'customers' && (
-        <MatrixCard title="Customer access" description={isAdministrator ? 'Manage customer assignments across all users and customers in your scope.' : 'Customers available to your session × your direct reports.'} badge={isAdministrator ? '438 customers in scope' : `${visibleCustomers.length} customers in scope`} footerLeft={`${filteredUsers.length} ${isAdministrator ? 'users' : 'direct reports'}`} footerRight={isAdministrator ? 'Customers 1–6 of 438 · Next customers →' : `All ${visibleCustomers.length} customers shown`}>
+      {activeTab === 'customers' && canReadCustomerAccess && (
+        <MatrixCard title="Customer access" description="Customer assignments within the current session scope." badge={`${visibleCustomers.length} customers in scope`} footerLeft={`${filteredUsers.length} ${isAdministrator ? 'users' : 'direct reports'}`} footerRight={`All ${visibleCustomers.length} scoped customers shown`}>
           <table className="um-matrix um-customer-matrix">
             <thead><tr className="um-resource-row"><th>User</th><th colSpan={visibleCustomers.length}>Customers</th></tr><tr><th>{isAdministrator ? 'Recently viewed' : 'Direct reports'}</th>{visibleCustomers.map((customer) => <th key={customer.customerId}>{customer.name}</th>)}</tr></thead>
-            <tbody>{!filteredUsers.length && <tr><td className="um-empty" colSpan={visibleCustomers.length + 1}>No direct reports are available in this reporting branch.</td></tr>}{filteredUsers.map((user) => <tr key={user.user_id}><td><PersonCell user={user} /></td>{visibleCustomers.map((customer) => <td key={customer.customerId}><input type="checkbox" checked={(draftCustomers[user.user_id] ?? []).includes(customer.customerId)} onChange={() => toggleCustomer(user.user_id, customer.customerId)} aria-label={`${customer.name} access for ${user.name}`} /></td>)}</tr>)}</tbody>
+            <tbody>{!filteredUsers.length && <tr><td className="um-empty" colSpan={visibleCustomers.length + 1}>No direct reports are available in this reporting branch.</td></tr>}{filteredUsers.map((user) => <tr key={user.user_id}><td><PersonCell user={user} /></td>{visibleCustomers.map((customer) => <td key={customer.customerId}><input type="checkbox" checked={(draftCustomers[user.user_id] ?? []).includes(customer.customerId)} disabled={!canUpdateCustomerAccess} onChange={() => toggleCustomer(user.user_id, customer.customerId)} aria-label={`${customer.name} access for ${user.name}`} /></td>)}</tr>)}</tbody>
           </table>
         </MatrixCard>
       )}
 
-      {activeTab !== 'tree' && (isAdministrator || activeTab === 'customers') && <SaveBar administrator={isAdministrator} dirty={dirtyUsers.size > 0} saving={saving || isSyncingAccess} savedAt={savedAt} discard={discardChanges} save={() => void saveChanges()} />}
+      {activeTab === 'customers' && canUpdateCustomerAccess && <SaveBar administrator={isAdministrator} dirty={dirtyUsers.size > 0} saving={saving || isSyncingAccess} savedAt={savedAt} discard={discardChanges} save={() => void saveChanges()} />}
 
       {activeTab === 'tree' && (
-        <div className={`um-tree-layout ${isAdministrator ? 'with-sidebar' : ''}`}>
+        <div className={`um-tree-layout ${canUpdateUserDetails ? 'with-sidebar' : ''}`}>
           <div className="um-card um-tree-card">
             <div className="um-card-heading"><div><h2>{isAdministrator ? 'Organization hierarchy' : 'Your reporting branch'}</h2><p>{isAdministrator ? 'All reporting branches in your administrator session.' : 'Starts at you and follows your direct-report branches.'}</p></div><span className="um-badge">{hierarchyLoading ? 'Loading snapshot…' : treeVersion ? `Snapshot v${treeVersion}` : isAdministrator ? 'Organization snapshot' : 'Session snapshot'}</span></div>
             <div className="um-tree-controls"><label className="um-search"><span aria-hidden>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by name or email…" /></label><button type="button" className="um-button secondary" onClick={() => setLimitsOpen((open) => !open)}>Display limits</button><div className="um-current-limits"><span>Maximum depth: {maximumDepth} levels</span><span>Maximum nodes per level: {maximumNodes}</span></div></div>
@@ -340,11 +367,11 @@ export function UserPermissionManager() {
             <HierarchyRows root={hierarchyRoot} search={search} maximumDepth={maximumDepth} maximumNodes={maximumNodes} selectedUserId={selectedTreeNode?.user.user_id} onSelect={setSelectedTreeUserId} />
             {availableDepth !== null && <div className="um-tree-meta">Available depth: {availableDepth} levels</div>}
           </div>
-          {isAdministrator && selectedTreeUser && <UserDetailCard user={selectedTreeUser} manager={selectedManager} reports={selectedReports} editing={editingReportingLines} draftManagerId={draftManagerId} setDraftManagerId={setDraftManagerId} managerOptions={managerOptions} beginEdit={beginReportingEdit} cancelEdit={() => setEditingReportingLines(false)} confirm={() => setConfirmingManager(true)} />}
+          {canUpdateUserDetails && selectedTreeUser && <UserDetailCard user={selectedTreeUser} manager={selectedManager} reports={selectedReports} editing={editingReportingLines} canEdit={canUpdateUserDetails && selectedTargetIsEditable} canEditRole={canUpdateRoles} canEditManager={canUpdateManagers} draftRole={draftRole} setDraftRole={setDraftRole} draftManagerId={draftManagerId} setDraftManagerId={setDraftManagerId} managerOptions={managerOptions} beginEdit={beginReportingEdit} cancelEdit={() => setEditingReportingLines(false)} confirm={() => setConfirmingManager(true)} />}
         </div>
       )}
 
-      {confirmingManager && selectedTreeUser && <ConfirmDialog user={selectedTreeUser} manager={users.find((user) => user.user_id === draftManagerId)} saving={managerSaving} cancel={() => setConfirmingManager(false)} confirm={() => void applyManagerChange()} />}
+      {confirmingManager && selectedTreeUser && <ConfirmDialog user={selectedTreeUser} role={draftRole} manager={users.find((user) => user.user_id === draftManagerId)} saving={managerSaving} cancel={() => setConfirmingManager(false)} confirm={() => void applyManagerChange()} />}
     </section>
   );
 }
@@ -399,12 +426,13 @@ function OverflowRow({ depth, label, note }: { depth: number; label: string; not
   return <div className="um-overflow-row" style={{ '--tree-depth': depth } as CSSProperties}><span className="um-overflow-line" /><button type="button" className="um-button subtle">{label}</button><small>{note}</small></div>;
 }
 
-function UserDetailCard({ user, manager, reports, editing, draftManagerId, setDraftManagerId, managerOptions, beginEdit, cancelEdit, confirm }: { user: SessionUser; manager?: SessionUser; reports: SessionUser[]; editing: boolean; draftManagerId: string; setDraftManagerId: (value: string) => void; managerOptions: SessionUser[]; beginEdit: () => void; cancelEdit: () => void; confirm: () => void }) {
-  return <aside className="um-card um-detail-card">{!editing ? <><div className="um-detail-heading"><h2>User details</h2><span className="um-badge">{user.role === 'admin' ? 'Administrator' : 'User'}</span></div><dl><div><dt>Name</dt><dd>{user.name}</dd></div><div><dt>Email</dt><dd>{user.email}</dd></div><div><dt>Manager</dt><dd>{manager?.name ?? 'No direct manager'}</dd></div><div><dt>Direct reports</dt><dd>{reports.map((report) => report.name).join(' · ') || 'None'}</dd></div></dl><div className="um-detail-actions"><button type="button" className="um-button primary" onClick={beginEdit}>Edit reporting lines</button></div></> : <><div className="um-detail-heading"><h2>Edit reporting lines</h2></div><label className="um-field">Manager<select value={draftManagerId} onChange={(event) => setDraftManagerId(event.target.value)}><option value="">No direct manager</option>{managerOptions.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.name}</option>)}</select></label><label className="um-field">Direct reports<div className="um-token-field">{reports.map((report) => report.name).join(' · ') || 'No direct reports'}</div></label><button type="button" className="um-button secondary">Add direct report</button><p className="um-editor-note">Review the reporting changes before saving.</p><div className="um-detail-actions split"><button type="button" className="um-button secondary" onClick={cancelEdit}>Cancel</button><button type="button" className="um-button primary" onClick={confirm}>Save hierarchy</button></div></>}</aside>;
+function UserDetailCard({ user, manager, reports, editing, canEdit, canEditRole, canEditManager, draftRole, setDraftRole, draftManagerId, setDraftManagerId, managerOptions, beginEdit, cancelEdit, confirm }: { user: SessionUser; manager?: SessionUser; reports: SessionUser[]; editing: boolean; canEdit: boolean; canEditRole: boolean; canEditManager: boolean; draftRole: Role; setDraftRole: (value: Role) => void; draftManagerId: string; setDraftManagerId: (value: string) => void; managerOptions: SessionUser[]; beginEdit: () => void; cancelEdit: () => void; confirm: () => void }) {
+  const allowedRoles: readonly Role[] = user.role === 'admin' ? ['admin', 'user'] : ['user'];
+  return <aside className="um-card um-detail-card">{!editing ? <><div className="um-detail-heading"><h2>User details</h2><span className="um-badge">{user.role === 'admin' ? 'Administrator' : 'User'}</span></div><dl><div><dt>Name</dt><dd>{user.name}</dd></div><div><dt>Email</dt><dd>{user.email}</dd></div><div><dt>Manager</dt><dd>{manager?.name ?? 'No direct manager'}</dd></div><div><dt>Direct reports</dt><dd>{reports.map((report) => report.name).join(' · ') || 'None'}</dd></div></dl><div className="um-detail-actions">{canEdit ? <button type="button" className="um-button primary" onClick={beginEdit}>Edit user</button> : <small>User details are read-only for this session.</small>}</div></> : <><div className="um-detail-heading"><h2>Edit user</h2></div><RoleSelector value={draftRole} onChange={setDraftRole} disabled={!canEditRole} options={allowedRoles} /><label className="um-field">Manager<select value={draftManagerId} disabled={!canEditManager} onChange={(event) => setDraftManagerId(event.target.value)}>{managerOptions.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.name}</option>)}</select></label><label className="um-field">Direct reports<div className="um-token-field">{reports.map((report) => report.name).join(' · ') || 'No direct reports'}</div></label><p className="um-editor-note">Review the role and reporting changes before saving.</p><div className="um-detail-actions split"><button type="button" className="um-button secondary" onClick={cancelEdit}>Cancel</button><button type="button" className="um-button primary" onClick={confirm}>Review changes</button></div></>}</aside>;
 }
 
-function ConfirmDialog({ user, manager, saving, cancel, confirm }: { user: SessionUser; manager?: SessionUser; saving: boolean; cancel: () => void; confirm: () => void }) {
-  return <div className="um-dialog-backdrop" role="presentation"><div className="um-dialog" role="dialog" aria-modal="true" aria-labelledby="manager-confirm-title"><h2 id="manager-confirm-title">Confirm reporting change</h2><p>Assign {manager?.name ?? 'no direct manager'} as {user.name}&apos;s manager? This will publish a new organization hierarchy snapshot.</p><div><button type="button" className="um-button secondary" onClick={cancel} disabled={saving}>Cancel</button><button type="button" className="um-button primary" onClick={confirm} disabled={saving}>{saving ? 'Saving…' : 'Confirm change'}</button></div></div></div>;
+function ConfirmDialog({ user, role, manager, saving, cancel, confirm }: { user: SessionUser; role: Role; manager?: SessionUser; saving: boolean; cancel: () => void; confirm: () => void }) {
+  return <div className="um-dialog-backdrop" role="presentation"><div className="um-dialog" role="dialog" aria-modal="true" aria-labelledby="manager-confirm-title"><h2 id="manager-confirm-title">Confirm user changes</h2><p>Set {user.name}&apos;s role to {role === 'admin' ? 'Administrator' : 'User'} and manager to {manager?.name ?? 'no direct manager'}?</p><div><button type="button" className="um-button secondary" onClick={cancel} disabled={saving}>Cancel</button><button type="button" className="um-button primary" onClick={confirm} disabled={saving}>{saving ? 'Saving…' : 'Confirm changes'}</button></div></div></div>;
 }
 
 export default UserPermissionManager;

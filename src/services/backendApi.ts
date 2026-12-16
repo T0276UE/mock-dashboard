@@ -168,6 +168,11 @@ export interface UploadLocalVinAccessResponse {
   insertedCount: number;
 }
 
+interface CsrfTokenResponse {
+  headerName: string;
+  token: string;
+}
+
 export function isBackendSessionEnabled(): boolean {
   return String(import.meta.env.VITE_USE_BACKEND_SESSION ?? '').toLowerCase() === 'true';
 }
@@ -185,12 +190,35 @@ function getApiBaseUrl(): string {
   return baseUrl?.trim() || 'http://localhost:8080';
 }
 
+function requiresCsrfToken(method: string | undefined): boolean {
+  return ['POST', 'PUT', 'PATCH', 'DELETE'].includes((method ?? 'GET').toUpperCase());
+}
+
+async function fetchCsrfToken(): Promise<CsrfTokenResponse> {
+  const response = await fetch(`${getApiBaseUrl()}/api/v1/security/csrf`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: {
+      Accept: 'application/json',
+    },
+  });
+
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`Backend CSRF ${response.status}: ${body || response.statusText}`);
+  }
+
+  return (await response.json()) as CsrfTokenResponse;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const csrfToken = requiresCsrfToken(init?.method) ? await fetchCsrfToken() : null;
   const response = await fetch(`${getApiBaseUrl()}${path}`, {
     credentials: 'include',
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(csrfToken ? { [csrfToken.headerName]: csrfToken.token } : {}),
       ...(init?.headers ?? {}),
     },
   });

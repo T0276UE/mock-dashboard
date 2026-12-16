@@ -14,6 +14,7 @@ export interface VehicleUploadBatch {
 interface VehicleUploadQueueProps {
   batches: VehicleUploadBatch[];
   onUpload: () => void;
+  canUpload: boolean;
   onRemoveBatch: (batchId: string) => void;
 }
 
@@ -35,7 +36,7 @@ function formatUploadedAt(value: string): string {
   }).format(date);
 }
 
-export default function VehicleUploadQueue({ batches, onUpload, onRemoveBatch }: VehicleUploadQueueProps) {
+export default function VehicleUploadQueue({ batches, onUpload, canUpload, onRemoveBatch }: VehicleUploadQueueProps) {
   const [search, setSearch] = useState('');
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(batches[0]?.id ?? null);
 
@@ -93,7 +94,7 @@ export default function VehicleUploadQueue({ batches, onUpload, onRemoveBatch }:
           <p style={{ margin: '10px 0 22px', color: '#667085', fontSize: 14, lineHeight: 1.6 }}>
             Upload a CSV file from your computer. Valid records will be sent securely through Spring Boot and listed here for review.
           </p>
-          <button type="button" onClick={onUpload} style={primaryButtonStyle}>
+          <button type="button" onClick={onUpload} disabled={!canUpload} title={canUpload ? undefined : 'Requires vehicles:upload'} style={{ ...primaryButtonStyle, opacity: canUpload ? 1 : 0.55, cursor: canUpload ? 'pointer' : 'not-allowed' }}>
             Upload vehicles
           </button>
           <div style={{ marginTop: 12, color: '#98a2b3', fontSize: 12 }}>Supported: CSV · Known customer assignment required</div>
@@ -158,7 +159,7 @@ export default function VehicleUploadQueue({ batches, onUpload, onRemoveBatch }:
             }}
           />
         </div>
-        <button type="button" onClick={onUpload} className="vehicles-primary-button">Upload another file</button>
+        <button type="button" onClick={onUpload} disabled={!canUpload} title={canUpload ? undefined : 'Requires vehicles:upload'} className="vehicles-primary-button">Upload another file</button>
       </div>
 
       <section className="vehicles-queue-card vehicles-queue-table-card">

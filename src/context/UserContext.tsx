@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Role } from '../navigation/types';
-import { DEFAULT_ROLE_PERMISSIONS, ROLE_HIERARCHY } from '../features/management/components/rolePermissions';
 import { seedUsers, toSessionUser } from './utils/userSeed';
 import { loadSessionContext, saveSessionContext } from './utils/sessionStorage';
 import {
@@ -19,6 +18,7 @@ import {
   fetchSessionMe,
   fetchUsers,
   isBackendSessionEnabled,
+  replaceUserRole,
 } from '../services/backendApi';
 
 export interface User {
@@ -67,7 +67,7 @@ interface UserContextType {
   effectiveRoles: Role[];
   effectivePermissions: string[];
   setCurrentUser: (user: User | null) => void;
-  setUserAccessProfile: (userId: string, updates: UserAccessProfileUpdate) => void;
+  setUserAccessProfile: (userId: string, updates: UserAccessProfileUpdate) => Promise<void>;
   getCustomerAccessForUser: (userId: string) => Promise<string[]>;
   getUserAccessForCustomer: (customerId: string) => Promise<string[]>;
   grantCustomerAccessToUser: (userId: string, customerId: string) => Promise<string[]>;
@@ -108,7 +108,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const normalizeSessionRole = (role: string | null | undefined): Role => {
     if (role === 'admin') return 'admin';
-    if (role === 'sysadmin') return 'sysadmin';
     return 'user';
   };
 
@@ -140,6 +139,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
     let isMounted = true;
 
     const bootstrap = async () => {
+      let preferredUserId: string | null = null;
+
       const tryBootstrapFromBackend = async () => {
         if (!isBackendSessionEnabled()) return false;
 
@@ -160,22 +161,23 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
           setUsers(mappedUsers);
 
-          let meContextUserId: string | null = null;
-          try {
-            const meContext = await fetchMeContext();
-            meContextUserId = meContext.userId;
-          } catch {
-            const seededUserId = mappedUsers[0]?.user_id;
-            if (!seededUserId) return false;
+          const preferredUser = mappedUsers.find((candidate) => candidate.user_id === preferredUserId);
+          const sessionUser = preferredUser ?? mappedUsers[0];
+          if (!sessionUser) return false;
 
-            await createDevSession({ userId: seededUserId });
-            const meContext = await fetchMeContext();
-            meContextUserId = meContext.userId;
-          }
+          await createDevSession({ userId: sessionUser.user_id });
+          const meContext = await fetchMeContext();
+          const meContextUserId = meContext.userId;
 
           if (!meContextUserId) return false;
 
-          const current = mappedUsers.find((candidate) => candidate.user_id === meContextUserId) ?? mappedUsers[0];
+          const matchedCurrent = mappedUsers.find((candidate) => candidate.user_id === meContextUserId) ?? mappedUsers[0];
+          const current: SessionUser = {
+            ...matchedCurrent,
+            role: normalizeSessionRole(meContext.role),
+            permissions: meContext.effectivePermissions,
+            managed_customer_ids: meContext.managedCustomerIds,
+          };
 
           setCurrentUserState(current);
           setSession({
@@ -245,6 +247,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
           }
 
           if (parsed.currentUser) {
+            preferredUserId = parsed.currentUser.user_id;
             setCurrentUserState(parsed.currentUser);
           }
 
@@ -264,6 +267,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       if (restoredFromBackend) {
         setDatabricksSource('databricks-http');
+        setIsLoading(false);
+        return;
+      }
+
+      if (isBackendSessionEnabled()) {
+        // Backend mode is authoritative. Do not silently restore role-derived or
+        // local demo grants when authentication or permission resolution fails.
+        setUsers([]);
+        setCurrentUserState(null);
+        setSession(null);
         setIsLoading(false);
         return;
       }
@@ -289,14 +302,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const effectiveRoles = useMemo<Role[]>(() => {
     if (!currentUser) return ['user'];
-    return ROLE_HIERARCHY[currentUser.role] ?? ['user'];
+    return [currentUser.role];
   }, [currentUser]);
 
   const effectivePermissions = useMemo<string[]>(() => {
-    if (!currentUser) return [];
-
-    const fromRole = DEFAULT_ROLE_PERMISSIONS[currentUser.role] ?? [];
-    return [...new Set([...fromRole, ...currentUser.permissions])];
+    return currentUser ? [...new Set(currentUser.permissions)] : [];
   }, [currentUser]);
 
   const setCurrentUser = (user: User | null) => {
@@ -361,11 +371,26 @@ export function UserProvider({ children }: { children: ReactNode }) {
     setSession(null);
   };
 
-  const setUserAccessProfile = (
+  const setUserAccessProfile = async (
     userId: string,
     updates: UserAccessProfileUpdate,
   ) => {
     setSyncError(null);
+
+    try {
+      if (isBackendSessionEnabled()) {
+        if (updates.role) {
+          await replaceUserRole(userId, { role: updates.role });
+        }
+      } else {
+        await databricksAccessClient.updateUserAccessProfile(userId, updates);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to persist access profile changes.';
+      setSyncError(message);
+      console.error('Failed to persist access profile update:', error);
+      throw error;
+    }
 
     setUsers((prevUsers) =>
       prevUsers.map((user) => {
@@ -377,7 +402,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
           ...user,
           ...updates,
           role: nextRole,
-          permissions: updates.permissions ?? user.permissions,
           managed_customer_ids: updates.managed_customer_ids ?? user.managed_customer_ids,
         };
       }),
@@ -391,16 +415,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
         ...prev,
         ...updates,
         role: nextRole,
-        permissions: updates.permissions ?? prev.permissions,
         managed_customer_ids: updates.managed_customer_ids ?? prev.managed_customer_ids,
       };
     });
 
-    void databricksAccessClient.updateUserAccessProfile(userId, updates).catch((error) => {
-      const message = error instanceof Error ? error.message : 'Failed to persist access profile changes.';
-      setSyncError(message);
-      console.error('Failed to persist access profile update:', error);
-    });
   };
 
   const syncManagedCustomersToState = (userId: string, managedCustomerIds: string[]) => {

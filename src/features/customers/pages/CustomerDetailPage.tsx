@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import { customers, vehicles } from '../../../data/customers';
 import ProductTagTooltip from '../../../shared/components/ProductTagTooltip';
 import { navigateToCustomers } from '../../../services/navigationService';
+import { useUser } from '../../../context/UserContext';
+import { hasPermission, PERMISSIONS } from '../../../navigation/permissions';
 
 const statusColors: Record<string, { bg: string; text: string }> = {
   Active: { bg: '#ecfdf5', text: '#15803d' },
@@ -15,8 +17,14 @@ interface CustomerDetailPageProps {
 }
 
 export default function CustomerDetailPage({ customerId, isPanel = false }: CustomerDetailPageProps) {
+  const { currentUser } = useUser();
+  const canReadProducts = hasPermission(currentUser?.permissions, PERMISSIONS.productsRead);
+  const canReadVehicles = hasPermission(currentUser?.permissions, PERMISSIONS.vehiclesRead);
   const customer = useMemo(() => customers.find((c) => c.customerId === customerId), [customerId]);
-  const customerVehicles = useMemo(() => vehicles.filter((v) => v.customerId === customerId), [customerId]);
+  const customerVehicles = useMemo(
+    () => canReadVehicles ? vehicles.filter((v) => v.customerId === customerId) : [],
+    [canReadVehicles, customerId],
+  );
 
   if (!customer) {
     return (
@@ -53,7 +61,7 @@ export default function CustomerDetailPage({ customerId, isPanel = false }: Cust
         </div>
 
         {/* Quick Stats */}
-        <div>
+        {canReadVehicles && <div>
           <div style={{ fontSize: 11, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10, fontWeight: 600 }}>
             Quick Stats
           </div>
@@ -72,7 +80,7 @@ export default function CustomerDetailPage({ customerId, isPanel = false }: Cust
               </div>
             ))}
           </div>
-        </div>
+        </div>}
 
         {/* Account Info */}
         <div>
@@ -100,12 +108,12 @@ export default function CustomerDetailPage({ customerId, isPanel = false }: Cust
         </div>
 
         {/* Products */}
-        <div>
+        {canReadProducts && <div>
           <div style={{ fontSize: 11, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10, fontWeight: 600 }}>
             Assigned Products
           </div>
           <ProductTagTooltip products={customer.products} columnCount={1} />
-        </div>
+        </div>}
 
         {/* Email */}
         {customer.email && (
@@ -192,7 +200,7 @@ export default function CustomerDetailPage({ customerId, isPanel = false }: Cust
           </div>
 
           {/* Assigned Products */}
-          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: 20 }}>
+          {canReadProducts && <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: 20 }}>
             <h2 style={{ margin: '0 0 16px', fontSize: 18, fontWeight: 700, color: '#111827' }}>Assigned Products · {customer.metrics.productsAssigned}</h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 16 }}>
               <ProductTagTooltip products={customer.products} columnCount={2} />
@@ -210,10 +218,10 @@ export default function CustomerDetailPage({ customerId, isPanel = false }: Cust
             >
               View all →
             </button>
-          </div>
+          </div>}
 
           {/* Vehicles */}
-          {customerVehicles.length > 0 && (
+          {canReadVehicles && customerVehicles.length > 0 && (
             <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden' }}>
               <div style={{ padding: 20, borderBottom: '1px solid #e5e7eb' }}>
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#111827' }}>Vehicles · {customerVehicles.length}</h2>
@@ -262,7 +270,7 @@ export default function CustomerDetailPage({ customerId, isPanel = false }: Cust
         {/* Right Sidebar */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {/* Quick Stats */}
-          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: 18 }}>
+          {canReadVehicles && <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: 18 }}>
             <div style={{ fontSize: 12, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 12 }}>Quick Stats</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {[
@@ -279,7 +287,7 @@ export default function CustomerDetailPage({ customerId, isPanel = false }: Cust
                 </div>
               ))}
             </div>
-          </div>
+          </div>}
 
           {/* Contact Information */}
           {customer.email && (
