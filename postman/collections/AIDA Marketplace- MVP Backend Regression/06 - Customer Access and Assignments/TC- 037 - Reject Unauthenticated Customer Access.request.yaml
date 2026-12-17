@@ -1,0 +1,21 @@
+$kind: http-request
+description: Confirms customer assignment reads reject anonymous requests.
+url: "{{baseUrl}}/users/{{testTargetUserId}}/customers"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+          if (error) throw new Error("Could not clear cookies before anonymous customer-access test.");
+      });
+      pm.collectionVariables.set("lastVerifiedIdentity", "");
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Anonymous customer assignment read returns HTTP 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 15000

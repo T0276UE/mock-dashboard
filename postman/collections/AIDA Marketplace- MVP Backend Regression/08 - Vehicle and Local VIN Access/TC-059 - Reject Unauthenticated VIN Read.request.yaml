@@ -1,0 +1,14 @@
+$kind: http-request
+description: Confirms local VIN reads reject an anonymous session.
+url: "{{baseUrl}}/local-vin-access"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Unauthenticated local VIN read returns HTTP 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 16000

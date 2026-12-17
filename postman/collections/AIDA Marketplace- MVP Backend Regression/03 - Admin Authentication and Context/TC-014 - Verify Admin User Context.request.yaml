@@ -1,0 +1,50 @@
+$kind: http-request
+description: Validates admin organization, access fields, and management-tree context without assuming particular assignments or relationships.
+url: "{{baseUrl}}{{contextPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Admin context returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      let ready = false;
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          const expectedCustomers = JSON.parse(pm.collectionVariables.get("adminManagedCustomerIds") || "[]");
+          pm.test("Admin context validates identity, organization, permissions, and customer access", function () {
+              pm.expect(data.userId).to.eql(pm.environment.get("adminUserId"));
+              pm.expect(data.organizationId).to.eql(pm.collectionVariables.get("adminOrganizationId"));
+              pm.expect(data.role).to.eql("admin");
+              pm.expect(data.effectiveRoles).to.eql(["user", "admin"]);
+              pm.expect(data.effectivePermissions).to.eql([
+                  "dashboard:view", "customers:manage", "vehicles:manage",
+                  "products:view", "users:manage"
+              ]);
+              pm.expect(data.managedCustomerIds).to.eql(expectedCustomers);
+              pm.expect(data.treeId).to.match(/^[0-9a-f-]{36}$/i);
+              pm.expect(data.treeVersion).to.be.a("number").and.to.be.greaterThan(0);
+              pm.expect(data.managerUserId === null || /^[0-9a-f-]{36}$/i.test(data.managerUserId)).to.eql(true);
+              pm.expect(data.directReportUserIds).to.be.an("array");
+              pm.expect(data.peerUserIds).to.be.an("array");
+              pm.expect(data.pathToRootUserIds).to.be.an("array");
+              [data.directReportUserIds, data.peerUserIds, data.pathToRootUserIds].forEach(function (ids) {
+                  ids.forEach(function (id) {
+                      pm.expect(id).to.match(/^[0-9a-f-]{36}$/i);
+                  });
+              });
+          });
+          ready = data.userId === pm.environment.get("adminUserId") &&
+              data.organizationId === pm.collectionVariables.get("adminOrganizationId") &&
+              data.role === "admin";
+      }
+      if (!ready) {
+          pm.execution.setNextRequest(null);
+          pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+              if (error) console.error("Could not clear cookies after failed admin context validation.");
+          });
+      }
+    language: text/javascript
+order: 4000

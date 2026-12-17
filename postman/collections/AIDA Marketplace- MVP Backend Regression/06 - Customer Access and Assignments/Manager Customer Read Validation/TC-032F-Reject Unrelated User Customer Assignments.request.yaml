@@ -1,0 +1,22 @@
+$kind: http-request
+url: "{{baseUrl}}/users/{{testUnrelatedUserId}}/customers"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Out-of-hierarchy customer read returns HTTP 403", function () {
+         pm.response.to.have.status(403);
+      });
+      pm.test("Response contains FORBIDDEN error code", function () {
+         const body = pm.response.json();
+         pm.expect(body.code).to.eql("FORBIDDEN");
+      });
+      pm.test("Forbidden response does not expose customer assignments", function () {
+         const body = pm.response.json();
+         pm.expect(body).to.be.an("object");
+         pm.expect(body).to.not.be.an("array");
+         pm.expect(body).to.not.have.property("customerIds");
+         pm.expect(body).to.not.have.property("managedCustomerIds");
+      });
+    language: text/javascript
+order: 6000

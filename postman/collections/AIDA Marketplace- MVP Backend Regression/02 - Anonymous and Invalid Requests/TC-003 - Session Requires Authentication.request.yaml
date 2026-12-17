@@ -1,0 +1,20 @@
+$kind: http-request
+description: Verifies the protected session identity endpoint rejects requests without an established session.
+url: "{{baseUrl}}{{sessionPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+          if (error) throw new Error("Could not clear cookies before unauthenticated test: " + error);
+      });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Unauthenticated session identity is rejected with HTTP 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 1000

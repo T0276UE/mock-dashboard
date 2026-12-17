@@ -1,0 +1,45 @@
+$kind: http-request
+description: Creates a new admin session after Increment 1 cleared its cookies.
+url: "{{baseUrl}}{{loginPath}}"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "userId": "{{adminUserId}}"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const name = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!name || !token) throw new Error("Run TC-020 and confirm it passed before admin authentication.");
+      if (pm.collectionVariables.get("testSnapshotCaptured") !== "true") {
+          throw new Error("TC-019 fixture validation did not complete successfully.");
+      }
+      pm.request.headers.upsert({ key: name, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Admin session creation returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      let authenticatedAdmin = false;
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("New session is authenticated as the configured admin", function () {
+              pm.expect(data.authenticated).to.eql(true);
+              pm.expect(data.userId).to.eql(pm.environment.get("adminUserId"));
+              pm.expect(data.role).to.eql("admin");
+              pm.expect(data.organizationId).to.eql(pm.collectionVariables.get("adminOrganizationId"));
+          });
+          authenticatedAdmin = data.authenticated === true &&
+              data.userId === pm.environment.get("adminUserId") &&
+              data.role === "admin";
+      }
+      if (!authenticatedAdmin) pm.execution.setNextRequest(null);
+    language: text/javascript
+order: 3000

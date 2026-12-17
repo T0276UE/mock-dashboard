@@ -1,0 +1,29 @@
+$kind: http-request
+description: Confirms the authenticated admin identity before reading customer assignments.
+url: "{{baseUrl}}{{sessionPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Session identity endpoint returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      let matches = false;
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("Authenticated identity is the configured admin", function () {
+              pm.expect(data.userId).to.eql(pm.environment.get("adminUserId"));
+              pm.expect(data.role).to.eql("admin");
+          });
+          matches = data.userId === pm.environment.get("adminUserId") && data.role === "admin";
+      }
+      if (matches) {
+          pm.collectionVariables.set("lastVerifiedIdentity", pm.environment.get("adminUserId"));
+      } else {
+          pm.collectionVariables.set("lastVerifiedIdentity", "");
+          pm.execution.setNextRequest(null);
+      }
+    language: text/javascript
+order: 3000

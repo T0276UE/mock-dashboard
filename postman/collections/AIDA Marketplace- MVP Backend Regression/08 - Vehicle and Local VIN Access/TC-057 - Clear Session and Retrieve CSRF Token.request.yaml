@@ -1,0 +1,38 @@
+$kind: http-request
+description: Clears authenticated cookies and fetches CSRF state for anonymous VIN access checks.
+url: "{{baseUrl}}{{csrfPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+          if (error) throw new Error("Could not clear cookies before anonymous VIN tests.");
+      });
+      pm.environment.unset("csrfToken");
+      pm.environment.unset("csrfHeaderName");
+      pm.collectionVariables.set("lastVerifiedIdentity", "");
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("CSRF token endpoint returns HTTP 200 without authentication", function () {
+          pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("Anonymous CSRF response has the expected token contract", function () {
+              pm.expect(data.headerName).to.eql("X-XSRF-TOKEN");
+              pm.expect(data.token).to.be.a("string").and.not.empty;
+          });
+          if (data.headerName === "X-XSRF-TOKEN" && data.token) {
+              pm.environment.set("csrfHeaderName", data.headerName);
+              pm.environment.set("csrfToken", data.token);
+          } else {
+              pm.execution.setNextRequest(null);
+          }
+      } else {
+          pm.execution.setNextRequest(null);
+      }
+    language: text/javascript
+order: 14000

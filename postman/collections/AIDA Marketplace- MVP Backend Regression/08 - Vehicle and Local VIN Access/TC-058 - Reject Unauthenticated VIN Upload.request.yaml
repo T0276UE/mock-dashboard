@@ -1,0 +1,29 @@
+$kind: http-request
+description: Uses an empty body to verify authorization with valid CSRF state without writing VIN data.
+url: "{{baseUrl}}/local-vin-access"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "records": []
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const name = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!name || !token) throw new Error("Run TC-090 before the anonymous VIN upload test.");
+      if (pm.collectionVariables.get("lastVerifiedIdentity")) throw new Error("Anonymous VIN test requires cleared identity.");
+      pm.request.headers.upsert({ key: name, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Unauthenticated VIN upload returns HTTP 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 15000

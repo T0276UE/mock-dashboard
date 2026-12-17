@@ -1,0 +1,30 @@
+$kind: http-request
+description: Verifies an unknown user UUID is rejected with HTTP 401 without establishing a valid identity.
+url: "{{baseUrl}}{{loginPath}}"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "userId": "{{invalidUserId}}"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const headerName = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      const invalidUserId = pm.collectionVariables.get("invalidUserId");
+      if (!headerName || !token) throw new Error("Run the preceding CSRF token request first.");
+      if (!invalidUserId) throw new Error("Run TC-001 first to prepare an unknown UUID.");
+      pm.request.headers.upsert({ key: headerName, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Unknown development user is rejected with HTTP 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 8000

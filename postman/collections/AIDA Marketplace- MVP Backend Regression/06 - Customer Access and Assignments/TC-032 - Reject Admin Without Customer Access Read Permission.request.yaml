@@ -1,0 +1,30 @@
+$kind: http-request
+description: Verifies the customer endpoint returns only the target/admin assignment intersection, while retaining the complete original fixture for restoration.
+url: "{{baseUrl}}/users/{{testTargetUserId}}/customers"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.collectionVariables.get("lastVerifiedIdentity") !== pm.environment.get("adminUserId")) {
+          throw new Error("Pass TC-031 before the protected customer-assignment scenario.");
+      }
+      if (pm.collectionVariables.get("testSnapshotCaptured") !== "true") {
+          throw new Error("Run TC-019 to capture the original assignment fixture first.");
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Admin without customer-access:read is denied", function () {
+         pm.response.to.have.status(403);
+      });
+      pm.test("Response indicates missing permission", function () {
+         const body = pm.response.json();
+         pm.expect(body.code).to.eql("FORBIDDEN");
+         pm.expect(body.message).to.eql(
+             "The required permission is not granted."
+         );
+      });
+    language: text/javascript
+order: 4000

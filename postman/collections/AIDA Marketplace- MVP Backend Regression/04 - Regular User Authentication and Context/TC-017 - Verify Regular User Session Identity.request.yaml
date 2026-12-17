@@ -1,0 +1,38 @@
+$kind: http-request
+description: Validates the regular-user session identity and role-based permissions after switching.
+url: "{{baseUrl}}{{sessionPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Regular-user session identity returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      let ready = false;
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("Session belongs to the configured regular user", function () {
+              pm.expect(data.userId).to.eql(pm.environment.get("regularUserId"));
+              pm.expect(data.name).to.eql(pm.collectionVariables.get("regularDisplayName"));
+              pm.expect(data.role).to.eql("user");
+              pm.expect(data.status).to.eql("active");
+              pm.expect(data.effectiveRoles).to.eql(["user"]);
+              pm.expect(data.effectivePermissions).to.eql([
+                  "dashboard:view", "customers:view", "vehicles:view", "products:view"
+              ]);
+              pm.expect(data.managedCustomerIds).to.eql(
+                  JSON.parse(pm.collectionVariables.get("regularManagedCustomerIds") || "[]")
+              );
+          });
+          ready = data.userId === pm.environment.get("regularUserId") && data.role === "user";
+      }
+      if (!ready) {
+          pm.execution.setNextRequest(null);
+          pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+              if (error) console.error("Could not clear cookies after failed regular session validation.");
+          });
+      }
+    language: text/javascript
+order: 3000

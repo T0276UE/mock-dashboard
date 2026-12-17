@@ -1,0 +1,21 @@
+$kind: http-request
+description: Confirms the unsafe development session endpoint enforces CSRF even when a valid user ID is supplied.
+url: "{{baseUrl}}{{loginPath}}"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "userId": "{{adminUserId}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Session creation without the CSRF request header is rejected with HTTP 403", function () {
+          pm.response.to.have.status(403);
+      });
+    language: text/javascript
+order: 4000

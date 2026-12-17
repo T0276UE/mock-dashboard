@@ -1,0 +1,58 @@
+$kind: http-request
+description: Uses the supported development session-switch mechanism and verifies the regular user's identity and response fields.
+url: "{{baseUrl}}{{loginPath}}"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "userId": "{{regularUserId}}"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const headerName = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!headerName || !token) throw new Error("Run the preceding CSRF token request first.");
+      pm.request.headers.upsert({ key: headerName, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Regular user session switch returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      let ready = false;
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("Switch response identifies the configured regular user", function () {
+              pm.expect(data.authenticated).to.eql(true);
+              pm.expect(data.userId).to.eql(pm.environment.get("regularUserId"));
+              pm.expect(data.organizationId).to.eql(pm.collectionVariables.get("regularOrganizationId"));
+              pm.expect(data.displayName).to.eql(pm.collectionVariables.get("regularDisplayName"));
+              pm.expect(data.status.toUpperCase()).to.eql("ACTIVE");
+              pm.expect(data.role).to.eql("user");
+              pm.expect(data.effectiveRoles).to.eql(["user"]);
+              pm.expect(data.effectivePermissions).to.eql([
+                  "dashboard:view", "customers:view", "vehicles:view", "products:view"
+              ]);
+              pm.expect(data.managedCustomerIds).to.eql(
+                  JSON.parse(pm.collectionVariables.get("regularManagedCustomerIds") || "[]")
+              );
+              pm.expect(Number.isFinite(Date.parse(data.issuedAt))).to.eql(true);
+          });
+          ready = data.authenticated === true &&
+              data.userId === pm.environment.get("regularUserId") &&
+              data.organizationId === pm.collectionVariables.get("regularOrganizationId") &&
+              data.role === "user";
+      }
+      if (!ready) {
+          pm.execution.setNextRequest(null);
+          pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+              if (error) console.error("Could not clear cookies after failed regular-user authentication.");
+          });
+      }
+    language: text/javascript
+order: 2000

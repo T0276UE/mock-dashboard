@@ -1,0 +1,46 @@
+$kind: http-request
+description: Establishes a fresh admin session for local VIN access tests.
+url: "{{baseUrl}}{{loginPath}}"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "userId": "{{regularUserId}}"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const name = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!name || !token) throw new Error("Run TC-077 before VIN-access authentication.");
+      pm.request.headers.upsert({ key: name, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.collectionVariables.set("lastVerifiedIdentity", "");
+      pm.test("Manager session creation returns HTTP 200", function () {
+         pm.response.to.have.status(200);
+      });
+      let authenticatedManager = false;
+      if (pm.response.code === 200) {
+         const data = pm.response.json();
+         const expectedUserId = pm.environment.get("regularUserId");
+         pm.test("New session is authenticated as the configured manager", function () {
+             pm.expect(data.authenticated).to.eql(true);
+             pm.expect(data.userId).to.eql(expectedUserId);
+             pm.expect(data.role).to.eql("user");
+         });
+         authenticatedManager =
+             data.authenticated === true &&
+             data.userId === expectedUserId &&
+             data.role === "user";
+      }
+      if (!authenticatedManager) {
+         pm.execution.setNextRequest(null);
+      }
+    language: text/javascript
+order: 2000
