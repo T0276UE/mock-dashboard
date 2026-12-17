@@ -25,7 +25,7 @@ backend/.development-provisioning/
 *.njsproj
 *.sln
 *.sw?
-
+.postman/
 # Environment secrets
 .env
 .env.*

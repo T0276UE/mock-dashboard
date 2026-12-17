@@ -1,9 +1,8 @@
 package com.mockdashboard.backend.config;
 
-import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import org.junit.jupiter.api.Test;
 
 class PostgresJdbcConfigTest {
 
@@ -14,7 +13,7 @@ class PostgresJdbcConfigTest {
         );
 
         assertEquals(
-            "jdbc:postgresql://db.example.com/neondb?sslmode=require&channel_binding=require",
+            "jdbc:postgresql://db.example.com/neondb?sslmode=require&channelBinding=require",
             details.jdbcUrl()
         );
         assertEquals("db_user", details.username());
