@@ -76,6 +76,80 @@ export interface MeContextResponse {
   pathToRootUserIds: string[];
 }
 
+export interface ManagementTreeNodeResponse {
+  userId: string;
+  displayName: string;
+  email: string;
+  status: SessionUser['status'];
+  role: SessionUser['role'];
+  managerUserId: string | null;
+  depth: number;
+  directReportCount: number;
+  hasMoreChildren: boolean;
+  children: ManagementTreeNodeResponse[];
+}
+
+export interface ManagementTreeViewResponse {
+  viewerUserId: string;
+  viewType: 'administrator' | 'manager';
+  treeId: string;
+  treeVersion: number;
+  rootUserId: string;
+  requestedDepth: number;
+  availableDepth: number;
+  root: ManagementTreeNodeResponse;
+}
+
+export interface DashboardMetricResponse {
+  id: string;
+  label: string;
+  value: string | number | null;
+  trend: string | null;
+  trendDirection: 'up' | 'down' | 'neutral' | null;
+}
+
+export interface DashboardHealthResponse {
+  status: string;
+  count: number;
+}
+
+export interface DashboardUsagePointResponse {
+  timestamp: string;
+  value: number;
+}
+
+export interface DashboardProductResponse {
+  id: string;
+  name: string;
+  domain: string;
+  customerCount: number;
+  usageEvents: number;
+  health: string;
+}
+
+export interface DashboardActivityResponse {
+  id: string;
+  title: string;
+  actor: string;
+  occurredAt: string;
+}
+
+export interface DashboardApprovalResponse {
+  id: string;
+  category: string;
+  count: number;
+  summary: string;
+}
+
+export interface DashboardOverviewResponse {
+  metrics: DashboardMetricResponse[];
+  productHealth: DashboardHealthResponse[];
+  usage: DashboardUsagePointResponse[];
+  topProducts: DashboardProductResponse[];
+  recentActivity: DashboardActivityResponse[];
+  pendingApprovals: DashboardApprovalResponse[];
+}
+
 export interface LocalVinAccessRecordPayload {
   vehicleId: string;
   customerId: string;
@@ -94,6 +168,11 @@ export interface UploadLocalVinAccessResponse {
   insertedCount: number;
 }
 
+interface CsrfTokenResponse {
+  headerName: string;
+  token: string;
+}
+
 export function isBackendSessionEnabled(): boolean {
   return String(import.meta.env.VITE_USE_BACKEND_SESSION ?? '').toLowerCase() === 'true';
 }
@@ -102,17 +181,44 @@ export function isBackendCustomerAccessFlowEnabled(): boolean {
   return String(import.meta.env.VITE_USE_BACKEND_CUSTOMER_ACCESS_FLOW ?? '').toLowerCase() === 'true';
 }
 
+export function isBackendDashboardEnabled(): boolean {
+  return String(import.meta.env.VITE_USE_BACKEND_DASHBOARD ?? '').toLowerCase() === 'true';
+}
+
 function getApiBaseUrl(): string {
   const baseUrl = import.meta.env.VITE_BACKEND_API_BASE_URL;
   return baseUrl?.trim() || 'http://localhost:8080';
 }
 
+function requiresCsrfToken(method: string | undefined): boolean {
+  return ['POST', 'PUT', 'PATCH', 'DELETE'].includes((method ?? 'GET').toUpperCase());
+}
+
+async function fetchCsrfToken(): Promise<CsrfTokenResponse> {
+  const response = await fetch(`${getApiBaseUrl()}/api/v1/security/csrf`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: {
+      Accept: 'application/json',
+    },
+  });
+
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`Backend CSRF ${response.status}: ${body || response.statusText}`);
+  }
+
+  return (await response.json()) as CsrfTokenResponse;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const csrfToken = requiresCsrfToken(init?.method) ? await fetchCsrfToken() : null;
   const response = await fetch(`${getApiBaseUrl()}${path}`, {
     credentials: 'include',
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(csrfToken ? { [csrfToken.headerName]: csrfToken.token } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -172,6 +278,15 @@ export async function createDevSession(payload: DevSessionRequest): Promise<DevS
 
 export async function fetchMeContext(): Promise<MeContextResponse> {
   return request<MeContextResponse>('/api/v1/me/context', { method: 'GET' });
+}
+
+export async function fetchManagementTree(depth?: number): Promise<ManagementTreeViewResponse> {
+  const query = depth === undefined ? '' : `?depth=${encodeURIComponent(String(depth))}`;
+  return request<ManagementTreeViewResponse>(`/api/v1/management-tree${query}`, { method: 'GET' });
+}
+
+export async function fetchDashboardOverview(signal?: AbortSignal): Promise<DashboardOverviewResponse> {
+  return request<DashboardOverviewResponse>('/api/v1/dashboard', { method: 'GET', signal });
 }
 
 export async function uploadLocalVinRecords(

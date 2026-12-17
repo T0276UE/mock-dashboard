@@ -1,0 +1,34 @@
+$kind: http-request
+description: Fetches a fresh token before duplicate vehicleId validation.
+url: "{{baseUrl}}{{csrfPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      pm.environment.unset("csrfToken");
+      pm.environment.unset("csrfHeaderName");
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("CSRF token endpoint returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("Fresh CSRF response has the implemented header and token", function () {
+              pm.expect(data.headerName).to.eql("X-XSRF-TOKEN");
+              pm.expect(data.token).to.be.a("string").and.not.empty;
+          });
+          if (data.headerName === "X-XSRF-TOKEN" && data.token) {
+              pm.environment.set("csrfHeaderName", data.headerName);
+              pm.environment.set("csrfToken", data.token);
+          } else {
+              pm.execution.setNextRequest(null);
+          }
+      } else {
+          pm.execution.setNextRequest(null);
+      }
+    language: text/javascript
+order: 12000

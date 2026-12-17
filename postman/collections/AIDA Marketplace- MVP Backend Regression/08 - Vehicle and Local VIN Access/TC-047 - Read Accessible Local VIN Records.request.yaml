@@ -1,0 +1,44 @@
+$kind: http-request
+description: Validates the accessible local VIN record list and enforces the fixture's customer scope.
+url: "{{baseUrl}}/local-vin-access?customerId={{assignedCustomerId}}&limit=10"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  customerId: "{{assignedCustomerId}}"
+  limit: "10"
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.collectionVariables.get("lastVerifiedIdentity") !== pm.environment.get("regularUserId")) {
+          throw new Error("Pass TC-079 before protected local VIN access.");
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Accessible local VIN records return HTTP 200", function () {
+         pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+         const records = pm.response.json();
+         const expectedCustomerId = pm.variables.get("assignedCustomerId");
+         pm.test("Response contains accessible records with the LocalVinAccessRecord shape", function () {
+             pm.expect(expectedCustomerId).to.be.a("string").and.not.empty;
+             pm.expect(records).to.be.an("array");
+             pm.expect(records.length).to.be.at.most(10);
+             records.forEach(function (record) {
+                 pm.expect(record.vehicleId).to.be.a("string").and.not.empty;
+                 pm.expect(record.customerId).to.eql(expectedCustomerId);
+                 pm.expect(record.vin).to.match(/^[A-HJ-NPR-Z0-9]{11,17}$/);
+                 pm.expect(record.timestamp).to.be.a("string").and.not.empty;
+                 pm.expect(
+                     record.testvehicle === null ||
+                     typeof record.testvehicle === "boolean"
+                 ).to.eql(true);
+                 pm.expect(record).to.have.property("pendingCustomerId");
+                 pm.expect(record).to.have.property("uploaderUserId");
+             });
+         });
+      }
+    language: text/javascript
+order: 4000

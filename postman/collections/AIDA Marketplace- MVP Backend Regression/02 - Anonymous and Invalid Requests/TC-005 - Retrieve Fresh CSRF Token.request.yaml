@@ -1,0 +1,37 @@
+$kind: http-request
+description: Fetches a fresh CSRF token and stores the server-provided header name for the next unsafe request.
+url: "{{baseUrl}}{{csrfPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      pm.environment.unset("csrfToken");
+      pm.environment.unset("csrfHeaderName");
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("CSRF token endpoint returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+          const tokenData = pm.response.json();
+          pm.test("CSRF response contains a fresh token and header name", function () {
+              pm.expect(tokenData.token).to.be.a("string").and.not.empty;
+              pm.expect(tokenData.headerName).to.eql("X-XSRF-TOKEN");
+          });
+          pm.test("CSRF response disables caching", function () {
+              pm.expect(pm.response.headers.get("Cache-Control")).to.contain("no-store");
+          });
+          if (tokenData.token && tokenData.headerName) {
+              pm.environment.set("csrfToken", tokenData.token);
+              pm.environment.set("csrfHeaderName", tokenData.headerName);
+          } else {
+              pm.execution.setNextRequest(null);
+          }
+      } else {
+          pm.execution.setNextRequest(null);
+      }
+    language: text/javascript
+order: 3000

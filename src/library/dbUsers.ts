@@ -1,6 +1,6 @@
 import { db } from './db';
 
-export type DbUserRole = 'user' | 'sysadmin' | 'admin';
+export type DbUserRole = 'user' | 'admin';
 export type DbUserStatus = 'active' | 'pending' | 'inactive';
 
 export interface DbUser {
@@ -24,7 +24,7 @@ export const testUsers: Array<Omit<DbUser, 'created_at' | 'updated_at'>> = [
     email: 'alice@example.com',
     manager_user_id: null,
     role: 'admin',
-    permissions: ['dashboard:view', 'customers:manage', 'vehicles:manage', 'users:manage'],
+    permissions: ['dashboard:view', 'customers:read', 'vehicles:read', 'users:read'],
     status: 'active',
     last_login: null,
     is_active: 1,
@@ -34,8 +34,8 @@ export const testUsers: Array<Omit<DbUser, 'created_at' | 'updated_at'>> = [
     name: 'Bob Stone',
     email: 'bob@example.com',
     manager_user_id: 'USR-001',
-    role: 'sysadmin',
-    permissions: ['dashboard:view', 'customers:manage', 'vehicles:view', 'users:manage'],
+    role: 'user',
+    permissions: ['dashboard:view', 'customers:read', 'vehicles:read', 'users:read'],
     status: 'active',
     last_login: null,
     is_active: 1,
@@ -46,7 +46,7 @@ export const testUsers: Array<Omit<DbUser, 'created_at' | 'updated_at'>> = [
     email: 'carol@example.com',
     manager_user_id: 'USR-001',
     role: 'user',
-    permissions: ['dashboard:view', 'customers:view'],
+    permissions: ['dashboard:view', 'customers:read'],
     status: 'active',
     last_login: null,
     is_active: 1,
@@ -57,7 +57,7 @@ export const testUsers: Array<Omit<DbUser, 'created_at' | 'updated_at'>> = [
     email: 'david@example.com',
     manager_user_id: 'USR-002',
     role: 'user',
-    permissions: ['dashboard:view', 'vehicles:view'],
+    permissions: ['dashboard:view', 'vehicles:read'],
     status: 'pending',
     last_login: null,
     is_active: 1,
@@ -68,7 +68,7 @@ export const testUsers: Array<Omit<DbUser, 'created_at' | 'updated_at'>> = [
     email: 'eva@example.com',
     manager_user_id: null,
     role: 'admin',
-    permissions: ['dashboard:view', 'customers:manage', 'vehicles:manage', 'users:manage'],
+    permissions: ['dashboard:view', 'customers:read', 'vehicles:read', 'users:read'],
     status: 'active',
     last_login: null,
     is_active: 1,
@@ -77,7 +77,6 @@ export const testUsers: Array<Omit<DbUser, 'created_at' | 'updated_at'>> = [
 
 export function normalizeRole(value: string | null | undefined): DbUserRole {
   if (value === 'admin') return 'admin';
-  if (value === 'sysadmin') return 'sysadmin';
   return 'user';
 }
 

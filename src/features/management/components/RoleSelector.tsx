@@ -5,9 +5,10 @@ interface RoleSelectorProps {
   value: Role;
   onChange: (nextRole: Role) => void;
   disabled?: boolean;
+  options?: readonly Role[];
 }
 
-export function RoleSelector({ value, onChange, disabled = false }: RoleSelectorProps) {
+export function RoleSelector({ value, onChange, disabled = false, options = ROLE_OPTIONS }: RoleSelectorProps) {
   return (
     <label style={{ display: 'grid', gap: 8, minWidth: 0, width: '100%', textAlign: 'left' }}>
       <span style={{ fontSize: 12, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 1.1 }}>Role</span>
@@ -31,7 +32,7 @@ export function RoleSelector({ value, onChange, disabled = false }: RoleSelector
           boxSizing: 'border-box',
         }}
       >
-        {ROLE_OPTIONS.map((role) => (
+        {options.map((role) => (
           <option key={role} value={role}>
             {ROLE_LABELS[role]}
           </option>

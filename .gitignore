@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+coverage/
 *.local
 backend/target/
 backend/.development-provisioning/
@@ -25,7 +26,7 @@ backend/.development-provisioning/
 *.njsproj
 *.sln
 *.sw?
-
+.postman/
 # Environment secrets
 .env
 .env.*

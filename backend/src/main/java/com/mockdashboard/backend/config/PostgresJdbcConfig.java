@@ -1,13 +1,5 @@
 package com.mockdashboard.backend.config;
 
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.util.StringUtils;
-
-import javax.sql.DataSource;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
@@ -16,7 +8,15 @@ import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Set;
 
+import javax.sql.DataSource;
+
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.util.StringUtils;
 
 @Configuration
 @Profile("postgres")
@@ -84,7 +84,12 @@ public class PostgresJdbcConfig {
                 + authority.substring(credentialsSeparator + 1)
                 + uri.getRawPath();
             if (uri.getRawQuery() != null) {
-                jdbcUrl += "?" + uri.getRawQuery();
+                String query = uri.getRawQuery()
+                .replaceAll(
+                    "(^|&)channel_binding=",
+                    "$1channelBinding=");
+
+                jdbcUrl += "?" + query;
             }
 
             return new PostgresConnectionDetails(jdbcUrl, username, password);

@@ -1,0 +1,25 @@
+$kind: http-request
+description: Verifies the required customerIds request field fails validation before persistence.
+url: "{{baseUrl}}/users/{{testTargetUserId}}/customers"
+method: PUT
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: "{}"
+scripts:
+  - type: beforeRequest
+    code: |-
+      const name = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!name || !token) throw new Error("Run TC-036 and confirm it passed first.");
+      pm.request.headers.upsert({ key: name, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Missing customerIds is rejected with HTTP 400", function () {
+          pm.response.to.have.status(400);
+      });
+    language: text/javascript
+order: 9000

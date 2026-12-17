@@ -1,0 +1,113 @@
+$kind: http-request
+description: >-
+  Confirms the backend and PostgreSQL-backed development-user endpoint respond,
+  validates configured admin and regular fixtures, and prepares a fresh unknown
+  UUID for the negative authentication case.
+url: "{{baseUrl}}/dev/users"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      const required = [
+          "baseUrl", "serverUrl", "csrfPath", "loginPath", "sessionPath",
+          "contextPath", "adminUserId", "regularUserId"
+      ];
+      const missing = required.filter(key => !String(pm.environment.get(key) || "").trim());
+      if (missing.length) {
+          throw new Error("Missing required Marketplace Local variables: " + missing.join(", "));
+      }
+
+      const exactPaths = {
+          csrfPath: "/security/csrf",
+          loginPath: "/dev/session",
+          sessionPath: "/session/me",
+          contextPath: "/me/context"
+      };
+      Object.keys(exactPaths).forEach(function (key) {
+          if (pm.environment.get(key) !== exactPaths[key]) {
+              throw new Error(key + " must be " + exactPaths[key] + " (verified backend route).");
+          }
+      });
+
+      if (!/^https?:\/\/.+\/api\/v1$/.test(pm.environment.get("baseUrl"))) {
+          throw new Error("baseUrl must point to the backend API root, for example http://localhost:8080/api/v1.");
+      }
+      if (!/^https?:\/\/.+$/.test(pm.environment.get("serverUrl"))) {
+          throw new Error("serverUrl must point to the backend origin, for example http://localhost:8080.");
+      }
+      ["adminUserId", "regularUserId"].forEach(function (key) {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pm.environment.get(key))) {
+              throw new Error(key + " must contain a UUID.");
+          }
+      });
+
+      pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+          if (error) throw new Error("Could not clear previous Postman cookies: " + error);
+      });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Development users endpoint responds successfully", function () {
+          pm.response.to.have.status(200);
+      });
+
+      if (pm.response.code === 200) {
+          const users = pm.response.json();
+          const adminId = pm.environment.get("adminUserId");
+          const regularId = pm.environment.get("regularUserId");
+          const admin = Array.isArray(users) ? users.find(user => user.userId === adminId) : undefined;
+          const regular = Array.isArray(users) ? users.find(user => user.userId === regularId) : undefined;
+          const adminRole = admin && typeof admin.role === "string" ? admin.role.toLowerCase() : "";
+          const regularRole = regular && typeof regular.role === "string" ? regular.role.toLowerCase() : "";
+          const adminActive = admin && typeof admin.status === "string" && admin.status.toUpperCase() === "ACTIVE";
+          const regularActive = regular && typeof regular.status === "string" && regular.status.toUpperCase() === "ACTIVE";
+
+          pm.test("Response is a non-empty array of user summaries", function () {
+              pm.expect(users).to.be.an("array").that.is.not.empty;
+              users.forEach(function (user) {
+                  pm.expect(user.userId).to.match(/^[0-9a-f-]{36}$/i);
+                  pm.expect(user.organizationId).to.match(/^[0-9a-f-]{36}$/i);
+                  pm.expect(user.displayName).to.be.a("string").and.not.empty;
+                  pm.expect(user.status).to.be.a("string").and.not.empty;
+                  pm.expect(user.role).to.be.a("string").and.not.empty;
+                  pm.expect(user.permissions).to.be.an("array");
+                  pm.expect(user.managedCustomerIds).to.be.an("array");
+              });
+          });
+          pm.test("Configured users exist and have active expected roles", function () {
+              pm.expect(admin, "adminUserId must be selectable").to.exist;
+              pm.expect(regular, "regularUserId must be selectable").to.exist;
+              pm.expect(adminRole).to.eql("admin");
+              pm.expect(regularRole).to.eql("user");
+              pm.expect(adminActive).to.eql(true);
+              pm.expect(regularActive).to.eql(true);
+          });
+
+          if (admin && regular && adminRole === "admin" && regularRole === "user" &&
+              adminActive && regularActive &&
+              typeof admin.organizationId === "string" &&
+              typeof regular.organizationId === "string" &&
+              Array.isArray(admin.managedCustomerIds) &&
+              Array.isArray(regular.managedCustomerIds)) {
+              pm.collectionVariables.set("adminOrganizationId", admin.organizationId);
+              pm.collectionVariables.set("regularOrganizationId", regular.organizationId);
+              pm.collectionVariables.set("adminManagedCustomerIds", JSON.stringify(admin.managedCustomerIds));
+              pm.collectionVariables.set("regularManagedCustomerIds", JSON.stringify(regular.managedCustomerIds));
+              pm.collectionVariables.set("adminDisplayName", admin.displayName);
+              pm.collectionVariables.set("regularDisplayName", regular.displayName);
+              const invalidUserId = pm.variables.replaceIn("{{$guid}}");
+              pm.collectionVariables.set("invalidUserId", invalidUserId);
+              pm.test("Generated unknown-user fixture is a UUID not in the selectable users", function () {
+                  pm.expect(invalidUserId).to.match(/^[0-9a-f-]{36}$/i);
+                  pm.expect(users.some(user => user.userId === invalidUserId)).to.eql(false);
+              });
+          } else {
+              pm.execution.setNextRequest(null);
+          }
+      } else {
+          pm.execution.setNextRequest(null);
+      }
+    language: text/javascript
+order: 1000

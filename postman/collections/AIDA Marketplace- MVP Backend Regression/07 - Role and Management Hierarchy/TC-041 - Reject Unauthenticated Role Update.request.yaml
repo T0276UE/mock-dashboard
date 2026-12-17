@@ -1,0 +1,31 @@
+$kind: http-request
+description: Uses an invalid role payload to verify authentication without risking a persistent role change.
+url: "{{baseUrl}}/users/{{testTargetUserId}}/role"
+method: PUT
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "role": "unsupported"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const name = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!name || !token) throw new Error("Run TC-075 before the anonymous role test.");
+      if (pm.collectionVariables.get("lastVerifiedIdentity")) {
+          throw new Error("Anonymous role test requires a cleared verified identity.");
+      }
+      pm.request.headers.upsert({ key: name, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Unauthenticated role update returns HTTP 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 31000

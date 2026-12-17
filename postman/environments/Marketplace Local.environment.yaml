@@ -1,0 +1,46 @@
+name: Marketplace Local
+values:
+  - key: baseUrl
+    value: ''
+  - key: serverUrl
+    value: ''
+  - key: loginPath
+    value: ''
+  - key: sessionPath
+    value: ''
+  - key: csrfPath
+    value: ''
+  - key: contextPath
+    value: ''
+  - key: csrfHeaderName
+    value: ''
+  - key: csrfToken
+    value: ''
+  - key: allowTestWrites
+    value: 'false'
+  - key: approvedIsolatedNeonTestDatabase
+    value: 'false'
+  - key: allowVinUploadWrites
+    value: 'false'
+  - key: adminUserId
+    value: ''
+  - key: regularUserId
+    value: ''
+  - key: testTargetUserId
+    value: ''
+  - key: testManagerUserId
+    value: ''
+  - key: testUnrelatedUserId
+    value: ''
+  - key: testSuspendedUserId
+    value: ''
+  - key: testCustomerId
+    value: ''
+  - key: unassignedCustomerId
+    value: ''
+  - key: testDirectUserId
+    value: ''
+  - key: testTransitiveUserId
+    value: ''
+  - key: assignedCustomerId
+    value: ''

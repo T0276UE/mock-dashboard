@@ -1,0 +1,24 @@
+$kind: http-request
+url: "{{baseUrl}}/users/{{testDirectUserId}}/customers"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Direct report customer read returns HTTP 200", function () {
+         pm.response.to.have.status(200);
+      });
+      pm.test("Response contains expected shared customer assignment", function () {
+         const customers = pm.response.json();
+         const expectedCustomer = pm.environment.get("assignedCustomerId");
+         pm.expect(expectedCustomer).to.be.a("string").and.not.be.empty;
+         pm.expect(customers).to.be.an("array");
+         pm.expect(customers).to.deep.equal([expectedCustomer]);
+      });
+      pm.test("Unassigned customer is not returned", function () {
+         const customers = pm.response.json();
+         pm.expect(customers).to.not.include(
+             pm.environment.get("unassignedCustomerId")
+         );
+      });
+    language: text/javascript
+order: 4000

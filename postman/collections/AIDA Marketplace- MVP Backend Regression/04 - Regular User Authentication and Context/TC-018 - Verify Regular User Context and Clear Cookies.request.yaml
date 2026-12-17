@@ -1,0 +1,38 @@
+$kind: http-request
+description: Validates regular-user organization, role, customer access, and management-tree response, then clears client-side cookies.
+url: "{{baseUrl}}{{contextPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Regular-user context returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("Regular-user context validates identity, permissions, and hierarchy structure", function () {
+              pm.expect(data.userId).to.eql(pm.environment.get("regularUserId"));
+              pm.expect(data.organizationId).to.eql(pm.collectionVariables.get("regularOrganizationId"));
+              pm.expect(data.role).to.eql("user");
+              pm.expect(data.effectiveRoles).to.eql(["user"]);
+              pm.expect(data.effectivePermissions).to.eql([
+                  "dashboard:view", "customers:view", "vehicles:view", "products:view"
+              ]);
+              pm.expect(data.managedCustomerIds).to.eql(
+                  JSON.parse(pm.collectionVariables.get("regularManagedCustomerIds") || "[]")
+              );
+              pm.expect(data.treeId).to.match(/^[0-9a-f-]{36}$/i);
+              pm.expect(data.treeVersion).to.be.a("number").and.to.be.greaterThan(0);
+              pm.expect(data.managerUserId === null || /^[0-9a-f-]{36}$/i.test(data.managerUserId)).to.eql(true);
+              pm.expect(data.directReportUserIds).to.be.an("array");
+              pm.expect(data.peerUserIds).to.be.an("array");
+              pm.expect(data.pathToRootUserIds).to.be.an("array");
+          });
+      }
+      pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+          if (error) throw new Error("Could not clear client-side session cookies after the collection: " + error);
+      });
+    language: text/javascript
+order: 4000

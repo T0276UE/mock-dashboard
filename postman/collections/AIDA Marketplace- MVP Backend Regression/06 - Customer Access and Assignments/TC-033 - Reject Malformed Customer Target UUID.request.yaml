@@ -1,0 +1,20 @@
+$kind: http-request
+description: Verifies the UUID-typed customer target path rejects malformed identifiers with HTTP 400.
+url: "{{baseUrl}}/users/not-a-uuid/customers"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.collectionVariables.get("lastVerifiedIdentity") !== pm.environment.get("adminUserId")) {
+          throw new Error("Pass TC-031 before the protected invalid-target scenario.");
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Malformed customer target UUID returns HTTP 400", function () {
+          pm.response.to.have.status(400);
+      });
+    language: text/javascript
+order: 5000

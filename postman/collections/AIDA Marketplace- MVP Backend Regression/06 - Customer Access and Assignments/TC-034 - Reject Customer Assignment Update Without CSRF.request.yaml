@@ -1,0 +1,28 @@
+$kind: http-request
+description: Uses an invalid no-op payload so a missing-CSRF regression cannot persist data.
+url: "{{baseUrl}}/users/{{testTargetUserId}}/customers"
+method: PUT
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "customerIds": null
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.collectionVariables.get("lastVerifiedIdentity") !== pm.environment.get("adminUserId")) {
+          throw new Error("Pass TC-031 before the CSRF enforcement scenario.");
+      }
+      pm.request.headers.remove(pm.environment.get("csrfHeaderName"));
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Customer assignment mutation without CSRF is rejected with HTTP 403", function () {
+          pm.response.to.have.status(403);
+      });
+    language: text/javascript
+order: 7000

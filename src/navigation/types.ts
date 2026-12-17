@@ -1,4 +1,4 @@
-export type Role = 'user' | 'sysadmin' | 'admin';
+export type Role = 'user' | 'admin';
 
 export interface NavRoute {
   id: string;
@@ -6,7 +6,6 @@ export interface NavRoute {
   name: string;
   component?: string;
   exact?: boolean;
-  requiredRoles?: Role[];
   requiredPermissions?: string[];
   icon?: string;
   hideFromNavigation?: boolean;

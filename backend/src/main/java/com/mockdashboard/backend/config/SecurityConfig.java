@@ -15,6 +15,8 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 
+import jakarta.servlet.DispatcherType;
+
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
@@ -47,6 +49,7 @@ public class SecurityConfig {
             .exceptionHandling(exceptions -> exceptions
                 .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
             .authorizeHttpRequests(auth -> {
+                auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
                 auth.requestMatchers(
                     "/actuator/**",
                     "/v3/api-docs/**",
@@ -62,6 +65,7 @@ public class SecurityConfig {
                     auth.requestMatchers("/api/v1/dev/users", "/api/v1/dev/session").permitAll()
                         .requestMatchers("/api/v1/me/context", "/api/v1/session/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/users").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/management-tree").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/users/*/customers").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/users/*/customers").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/users/*/role").authenticated()

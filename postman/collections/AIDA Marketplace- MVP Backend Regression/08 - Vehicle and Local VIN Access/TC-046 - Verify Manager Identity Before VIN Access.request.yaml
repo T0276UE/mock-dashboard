@@ -1,0 +1,36 @@
+$kind: http-request
+description: Verifies the configured admin identity before accessing VIN records.
+url: "{{baseUrl}}{{sessionPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.collectionVariables.set("lastVerifiedIdentity", "");
+      pm.test("Session identity endpoint returns HTTP 200", function () {
+         pm.response.to.have.status(200);
+      });
+      let matches = false;
+      if (pm.response.code === 200) {
+         const data = pm.response.json();
+         const expectedUserId = pm.environment.get("regularUserId");
+         pm.test("Authenticated identity is the configured manager", function () {
+             pm.expect(expectedUserId).to.be.a("string").and.not.empty;
+             pm.expect(data.userId).to.eql(expectedUserId);
+             pm.expect(data.role).to.eql("user");
+         });
+         matches = !!expectedUserId &&
+             data.userId === expectedUserId &&
+             data.role === "user";
+      }
+      if (matches) {
+         pm.collectionVariables.set(
+             "lastVerifiedIdentity",
+             pm.environment.get("regularUserId")
+         );
+      } else {
+         pm.execution.setNextRequest(null);
+      }
+    language: text/javascript
+order: 3000

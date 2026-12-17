@@ -1,0 +1,42 @@
+$kind: http-request
+description: Switches from admin to the configured regular-user session.
+url: "{{baseUrl}}{{loginPath}}"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "userId": "{{regularUserId}}"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const name = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!name || !token) throw new Error("Run TC-024 and confirm it passed before regular-user authentication.");
+      pm.request.headers.upsert({ key: name, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Regular-user session switch returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      let authenticatedRegular = false;
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("Switched session belongs to the configured regular user", function () {
+              pm.expect(data.authenticated).to.eql(true);
+              pm.expect(data.userId).to.eql(pm.environment.get("regularUserId"));
+              pm.expect(data.role).to.eql("user");
+              pm.expect(data.organizationId).to.eql(pm.collectionVariables.get("regularOrganizationId"));
+          });
+          authenticatedRegular = data.authenticated === true &&
+              data.userId === pm.environment.get("regularUserId") &&
+              data.role === "user";
+      }
+      if (!authenticatedRegular) pm.execution.setNextRequest(null);
+    language: text/javascript
+order: 7000

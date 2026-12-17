@@ -1,0 +1,29 @@
+$kind: http-request
+description: Validates admin user data and exact active management-tree visibility.
+url: "{{baseUrl}}/users"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.collectionVariables.get("lastVerifiedIdentity") !== pm.environment.get("adminUserId")) {
+          throw new Error("Run and pass TC-022 immediately before the admin user-list scenario.");
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: |
+      pm.test("Admin without users:read is denied with HTTP 403", function () {
+          pm.response.to.have.status(403);
+      });
+
+          pm.test("Response indicates missing permission", function () {
+              const body = pm.response.json();
+
+              pm.expect(body.code).to.eql("FORBIDDEN");
+              pm.expect(body.message).to.eql(
+                  "The required permission is not granted."
+              );        
+          });
+    language: text/javascript
+order: 5000

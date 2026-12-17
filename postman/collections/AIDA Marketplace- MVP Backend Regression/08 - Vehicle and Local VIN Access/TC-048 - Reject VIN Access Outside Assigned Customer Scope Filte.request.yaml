@@ -1,0 +1,27 @@
+$kind: http-request
+name: TC-048 - Reject VIN Access Outside Assigned Customer Scope Filter
+description: Verifies an unknown customer filter is rejected before repository access.
+url: "{{baseUrl}}/local-vin-access?customerId={{unassignedCustomerId}}&limit=10"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  customerId: "{{unassignedCustomerId}}"
+  limit: "10"
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.collectionVariables.get("lastVerifiedIdentity") !== pm.environment.get("regularUserId")) {
+          throw new Error("Verify the admin identity before validating the VIN customer filter.");
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("VIN access outside assigned customer scope is denied", function () {
+         pm.response.to.have.status(403);
+      });
+      pm.test("Response indicates forbidden access", function () {
+         pm.expect(pm.response.json().code).to.eql("FORBIDDEN");
+      });
+    language: text/javascript
+order: 5000

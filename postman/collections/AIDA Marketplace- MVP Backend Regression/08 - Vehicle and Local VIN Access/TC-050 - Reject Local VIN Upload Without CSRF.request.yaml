@@ -1,0 +1,28 @@
+$kind: http-request
+description: Uses an empty, validation-invalid record list so a CSRF failure cannot persist VIN data.
+url: "{{baseUrl}}/local-vin-access"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "records": []
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.collectionVariables.get("lastVerifiedIdentity") !== pm.environment.get("regularUserId")) {
+          throw new Error("Verify the admin identity before VIN CSRF enforcement.");
+      }
+      pm.request.headers.remove(pm.environment.get("csrfHeaderName"));
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Local VIN upload without CSRF is rejected with HTTP 403", function () {
+          pm.response.to.have.status(403);
+      });
+    language: text/javascript
+order: 7000

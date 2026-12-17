@@ -1,0 +1,121 @@
+$kind: http-request
+description: Validates regular-user visibility is limited to the active self-and-descendant hierarchy.
+url: "{{baseUrl}}/users"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.collectionVariables.get("lastVerifiedIdentity") !== pm.environment.get("regularUserId")) {
+          throw new Error("Run and pass TC-026 immediately before the regular user-list scenario.");
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: "pm.test(\"Manager user list returns HTTP 200\", function () {
+
+
+      \    pm.response.to.have.status(200);
+
+
+      });
+
+
+      pm.test(\"Only the expected active hierarchy is returned\", function () {
+
+
+      \    const users = pm.response.json();
+
+
+      \    const expectedIds = [
+
+
+      \        pm.environment.get(\"regularUserId\"),
+
+
+      \        pm.environment.get(\"testDirectUserId\"),
+
+
+      \        pm.environment.get(\"testTransitiveUserId\")
+
+
+      \    ];
+
+
+      \    pm.expect(expectedIds.every(Boolean)).to.eql(true);
+
+
+      \    const actualIds = users.map(user => user.userId);
+
+
+      \    pm.expect(actualIds.sort()).to.deep.equal(
+
+
+      \        expectedIds.sort()
+
+
+      \    );
+
+
+      });
+
+
+      pm.test(\"Unrelated, suspended and parent users are excluded\", function () {
+
+
+      \    const users = pm.response.json();
+
+
+      \    const actualIds = users.map(user => user.userId);
+
+
+      \    pm.expect(actualIds).to.not.include(
+
+
+      \        pm.environment.get(\"testUnrelatedUserId\")
+
+
+      \    );
+
+
+      \    pm.expect(actualIds).to.not.include(
+
+
+      \        pm.environment.get(\"testSuspendedUserId\")
+
+
+      \    );
+
+
+      \    pm.expect(actualIds).to.not.include(
+
+
+      \        pm.environment.get(\"adminUserId\")
+
+
+      \    );
+
+
+      });
+
+
+      pm.test(\"All returned users are active\", function () {
+
+
+      \    const users = pm.response.json();
+
+
+      \    users.forEach(user => {
+
+
+      \        pm.expect(user.status.toUpperCase()).to.eql(\"ACTIVE\");
+
+
+      \    });
+
+
+      });
+
+      \ "
+    language: text/javascript
+order: 9000

@@ -1,0 +1,297 @@
+$kind: http-request
+description: Validates dedicated, independent test fixtures and captures reversible mutation baselines in collection runtime variables before any write request.
+url: "{{baseUrl}}/dev/users"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      const required = [
+         "baseUrl",
+         "adminUserId",
+         "regularUserId",
+         "testDirectUserId",
+         "testTransitiveUserId",
+         "testUnrelatedUserId",
+         "testSuspendedUserId",
+         "assignedCustomerId",
+         "unassignedCustomerId"
+      ];
+      const missing = required.filter(key =>
+         !String(pm.environment.get(key) || "").trim()
+      );
+      if (missing.length) {
+         throw new Error(
+             "Missing authorization fixture variables: " +
+             missing.join(", ")
+         );
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: "pm.test(\"Authorization fixture lookup returns HTTP 200\", function () {
+
+
+      \    pm.response.to.have.status(200);
+
+
+      });
+
+
+      if (pm.response.code === 200) {
+
+
+      \    const users = pm.response.json();
+
+
+      \    const getUser = variable =>
+
+
+      \        users.find(user =>
+
+
+      \            user.userId === pm.environment.get(variable)
+
+
+      \        );
+
+
+      \    const admin = getUser(\"adminUserId\");
+
+
+      \    const manager = getUser(\"regularUserId\");
+
+
+      \    const direct = getUser(\"testDirectUserId\");
+
+
+      \    const transitive = getUser(\"testTransitiveUserId\");
+
+
+      \    const unrelated = getUser(\"testUnrelatedUserId\");
+
+
+      \    const suspended = getUser(\"testSuspendedUserId\");
+
+
+      \    const activeUsers = [
+
+
+      \        admin,
+
+
+      \        manager,
+
+
+      \        direct,
+
+
+      \        transitive,
+
+
+      \        unrelated
+
+
+      \    ];
+
+
+      \    pm.test(\"All five active test fixtures exist\", function () {
+
+
+      \        activeUsers.forEach(user => {
+
+
+      \            pm.expect(user).to.exist;
+
+
+      \            pm.expect(
+
+
+      \                user.status.toUpperCase()
+
+
+      \            ).to.eql(\"ACTIVE\");
+
+
+      \        });
+
+
+      \        pm.expect(
+
+
+      \            new Set(activeUsers.map(user => user.userId)).size
+
+
+      \        ).to.eql(5);
+
+
+      \    });
+
+
+      \    pm.test(\"Test users have expected roles\", function () {
+
+
+      \        pm.expect(admin.role.toLowerCase()).to.eql(\"admin\");
+
+
+      \        [manager, direct, transitive, unrelated].forEach(user => {
+
+
+      \            pm.expect(user.role.toLowerCase()).to.eql(\"user\");
+
+
+      \        });
+
+
+      \    });
+
+
+      \    pm.test(\"All fixtures belong to the expected organization\", function () {
+
+
+      \        const expectedOrg =
+
+
+      \            \"11111111-1111-1111-1111-111111111111\";
+
+
+      \        activeUsers.forEach(user => {
+
+
+      \            pm.expect(user.organizationId).to.eql(expectedOrg);
+
+
+      \        });
+
+
+      \    });
+
+
+      \    pm.test(\"Manager reports to test admin\", function () {
+
+
+      \        pm.expect(manager.managerUserId).to.eql(admin.userId);
+
+
+      \    });
+
+
+      \    pm.test(\"Direct user reports to test manager\", function () {
+
+
+      \        pm.expect(direct.managerUserId).to.eql(manager.userId);
+
+
+      \    });
+
+
+      \    pm.test(\"Transitive user reports to direct user\", function () {
+
+
+      \        pm.expect(transitive.managerUserId).to.eql(direct.userId);
+
+
+      \    });
+
+
+      \    pm.test(\"Unrelated user reports to admin, not manager\", function () {
+
+
+      \        pm.expect(unrelated.managerUserId).to.eql(admin.userId);
+
+
+      \    });
+
+
+      \    pm.test(\"Suspended user is not selectable\", function () {
+
+
+      \        pm.expect(suspended).to.be.undefined;
+
+
+      \    });
+
+
+      \    const assignedCustomer =
+
+
+      \        pm.environment.get(\"assignedCustomerId\");
+
+
+      \    const unassignedCustomer =
+
+
+      \        pm.environment.get(\"unassignedCustomerId\");
+
+
+      \    pm.test(\"Manager has the expected customer assignment\", function () {
+
+
+      \        pm.expect(manager.managedCustomerIds)
+
+
+      \            .to.deep.equal([assignedCustomer]);
+
+
+      \    });
+
+
+      \    pm.test(\"Direct user shares manager's customer\", function () {
+
+
+      \        pm.expect(direct.managedCustomerIds)
+
+
+      \            .to.deep.equal([assignedCustomer]);
+
+
+      \    });
+
+
+      \    pm.test(\"Transitive user has a different customer\", function () {
+
+
+      \        pm.expect(transitive.managedCustomerIds)
+
+
+      \            .to.deep.equal([unassignedCustomer]);
+
+
+      \        pm.expect(manager.managedCustomerIds)
+
+
+      \            .to.not.include(unassignedCustomer);
+
+
+      \    });
+
+
+      \    pm.test(\"Unrelated user shares customer but not hierarchy\", function () {
+
+
+      \        pm.expect(unrelated.managedCustomerIds)
+
+
+      \            .to.deep.equal([assignedCustomer]);
+
+
+      \    });
+
+
+      \    pm.test(\"Test admin has no customer assignments\", function () {
+
+
+      \        pm.expect(admin.managedCustomerIds)
+
+
+      \            .to.be.an(\"array\").that.is.empty;
+
+
+      \    });
+
+
+      }
+
+      \ "
+    language: text/javascript
+order: 1221

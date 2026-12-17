@@ -1,0 +1,34 @@
+$kind: http-request
+description: Confirms OpenAPI is available without authentication and documents the Increment 1 routes.
+url: "{{serverUrl}}/v3/api-docs"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      const value = pm.environment.get("serverUrl");
+      if (!value || !/^https?:\/\/.+$/.test(value)) {
+          throw new Error("Configure serverUrl in Marketplace Local before running the collection.");
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("OpenAPI endpoint returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+          const spec = pm.response.json();
+          pm.test("OpenAPI document has expected structure and routes", function () {
+              pm.expect(spec.openapi).to.be.a("string").and.not.empty;
+              pm.expect(spec.info).to.be.an("object");
+              pm.expect(spec.paths).to.be.an("object");
+              pm.expect(spec.paths["/api/v1/dev/users"]).to.have.property("get");
+              pm.expect(spec.paths["/api/v1/security/csrf"]).to.have.property("get");
+              pm.expect(spec.paths["/api/v1/dev/session"]).to.have.property("post");
+              pm.expect(spec.paths["/api/v1/session/me"]).to.have.property("get");
+              pm.expect(spec.paths["/api/v1/me/context"]).to.have.property("get");
+          });
+      }
+    language: text/javascript
+order: 2000

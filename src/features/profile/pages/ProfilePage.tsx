@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { customers } from '../../../data/customers';
 import { useUser } from '../../../context/UserContext';
+import { hasPermission, PERMISSIONS } from '../../../navigation/permissions';
 import './ProfilePage.css';
 
 function initials(name: string): string {
@@ -61,15 +62,20 @@ export default function ProfilePage() {
     );
   }
 
-  const manager = users.find((user) => user.user_id === currentUser.manager_user_id) ?? null;
-  const directReports = users.filter((user) => user.manager_user_id === currentUser.user_id);
-  const managedCustomers = currentUser.managed_customer_ids
+  const canReadCustomers = hasPermission(effectivePermissions, PERMISSIONS.customersRead);
+  const canReadUsers = hasPermission(effectivePermissions, PERMISSIONS.usersRead);
+  const manager = canReadUsers
+    ? users.find((user) => user.user_id === currentUser.manager_user_id) ?? null
+    : null;
+  const directReports = canReadUsers
+    ? users.filter((user) => user.manager_user_id === currentUser.user_id)
+    : [];
+  const managedCustomers = (canReadCustomers ? currentUser.managed_customer_ids : [])
     .map((customerId) => customers.find((customer) => customer.customerId === customerId))
     .filter((customer) => customer !== undefined);
-  const vehiclePermission = effectivePermissions.find((permission) => permission.startsWith('vehicles:')) ?? 'Not assigned';
-  const customerPermission = effectivePermissions.find((permission) => permission.startsWith('customers:')) ?? 'Not assigned';
+  const hasVehicleAccess = hasPermission(effectivePermissions, PERMISSIONS.vehiclesRead);
+  const customerPermission = canReadCustomers ? PERMISSIONS.customersRead : 'Not assigned';
   const isDeveloperView = profileView === 'developer';
-  const hasVehicleAccess = vehiclePermission !== 'Not assigned';
 
   return (
     <div className="profile-page">
@@ -124,7 +130,7 @@ export default function ProfilePage() {
         </div>
         <div className="profile-hero-metric">
           <div className="profile-hero-metric-label">Managed customers</div>
-          <div className="profile-hero-metric-value">{managedCustomers.length}</div>
+          <div className="profile-hero-metric-value">{canReadCustomers ? managedCustomers.length : '—'}</div>
         </div>
       </section>
 
@@ -155,15 +161,19 @@ export default function ProfilePage() {
             <div className="profile-stat-grid">
               {isDeveloperView && <div className="profile-stat"><div className="profile-stat-label">Effective roles</div><div className="profile-stat-value">{effectiveRoles.length}</div></div>}
               {isDeveloperView && <div className="profile-stat"><div className="profile-stat-label">Permissions</div><div className="profile-stat-value">{effectivePermissions.length}</div></div>}
-              <div className="profile-stat"><div className="profile-stat-label">Customers</div><div className="profile-stat-value">{managedCustomers.length}</div></div>
-              {!isDeveloperView && <div className="profile-stat"><div className="profile-stat-label">Direct reports</div><div className="profile-stat-value">{directReports.length}</div></div>}
+              <div className="profile-stat"><div className="profile-stat-label">Customers</div><div className="profile-stat-value">{canReadCustomers ? managedCustomers.length : '—'}</div></div>
+              {!isDeveloperView && <div className="profile-stat"><div className="profile-stat-label">Direct reports</div><div className="profile-stat-value">{canReadUsers ? directReports.length : '—'}</div></div>}
             </div>
             <div className="profile-card-body">
               <Field
                 label="Customer access"
-                value={isDeveloperView ? humanize(customerPermission) : `${managedCustomers.length} assigned customer${managedCustomers.length === 1 ? '' : 's'}`}
+                value={!canReadCustomers
+                  ? 'Not available'
+                  : isDeveloperView
+                    ? humanize(customerPermission)
+                    : `${managedCustomers.length} assigned customer${managedCustomers.length === 1 ? '' : 's'}`}
               />
-              <Field label="Vehicle inventory" value={isDeveloperView ? humanize(vehiclePermission) : (hasVehicleAccess ? 'Available' : 'Not assigned')} />
+              <Field label="Vehicle inventory" value={isDeveloperView ? humanize(hasVehicleAccess ? PERMISSIONS.vehiclesRead : 'Not assigned') : (hasVehicleAccess ? 'Available' : 'Not assigned')} />
               <Field label={isDeveloperView ? 'Role hierarchy' : 'Account role'} value={isDeveloperView ? effectiveRoles.map(humanize).join(' · ') : humanize(currentUser.role)} />
             </div>
             {isDeveloperView && (
@@ -173,7 +183,7 @@ export default function ProfilePage() {
             )}
           </section>
 
-          <section className="profile-card">
+          {canReadCustomers && <section className="profile-card">
             <div className="profile-card-header">
               <h2 className="profile-card-title">Customer portfolio</h2>
               <p className="profile-card-description">Marketplace customers available to the current profile.</p>
@@ -191,11 +201,11 @@ export default function ProfilePage() {
                 ))}
               </div>
             ) : <div className="profile-empty">No managed customers are assigned.</div>}
-          </section>
+          </section>}
         </div>
 
         <div className="profile-column">
-          <section className="profile-card">
+          {canReadUsers && <section className="profile-card">
             <div className="profile-card-header">
               <h2 className="profile-card-title">Organization</h2>
               <p className="profile-card-description">Reporting relationships derived from the current management tree.</p>
@@ -205,7 +215,7 @@ export default function ProfilePage() {
               <Field label="Direct reports" value={directReports.length ? directReports.map((user) => user.name).join(', ') : 'None'} />
               <Field label="Account role" value={humanize(currentUser.role)} />
             </div>
-          </section>
+          </section>}
 
           {isDeveloperView && (
             <section className="profile-card">

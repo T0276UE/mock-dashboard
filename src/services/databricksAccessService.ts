@@ -1,20 +1,17 @@
 import type { Role } from '../navigation/types';
 import type { SessionUser } from '../context/UserContext';
-import { DEFAULT_ROLE_PERMISSIONS } from '../features/management/components/rolePermissions';
 import { seedCustomerAccessRecords, seedUsers } from '../context/utils/userSeed';
 import {
   fetchUserCustomers,
   isBackendSessionEnabled,
   isBackendCustomerAccessFlowEnabled,
   replaceUserCustomers,
-  replaceUserRole,
 } from './backendApi';
 
 export type AccessDataSource = 'seed' | 'databricks-local-json' | 'databricks-http';
 
 export interface UserAccessProfileUpdate {
   role?: Role;
-  permissions?: string[];
   manager_user_id?: string | null;
   status?: SessionUser['status'];
   managed_customer_ids?: string[];
@@ -47,7 +44,6 @@ interface DatabricksAccessClient {
 
 function normalizeRole(value: string | null | undefined): Role {
   if (value === 'admin') return 'admin';
-  if (value === 'sysadmin') return 'sysadmin';
   return 'user';
 }
 
@@ -57,7 +53,7 @@ function normalizeStatus(value: string | null | undefined): SessionUser['status'
   return 'active';
 }
 
-function normalizePermissions(value: string | string[] | null | undefined, role: Role): string[] {
+function normalizePermissions(value: string | string[] | null | undefined): string[] {
   if (Array.isArray(value)) {
     return value.filter((item): item is string => typeof item === 'string');
   }
@@ -76,7 +72,7 @@ function normalizePermissions(value: string | string[] | null | undefined, role:
     }
   }
 
-  return DEFAULT_ROLE_PERMISSIONS[role] ?? [];
+  return [];
 }
 
 function mapRecordsToSessionUsers(
@@ -101,7 +97,7 @@ function mapRecordsToSessionUsers(
       email: record.email,
       manager_user_id: record.manager_user_id ?? null,
       role,
-      permissions: normalizePermissions(record.permissions, role),
+      permissions: normalizePermissions(record.permissions),
       status: normalizeStatus(record.status),
       managed_customer_ids: managedByUser.get(record.user_id) ?? [],
     };
@@ -125,10 +121,8 @@ class SeedAccessClient implements DatabricksAccessClient {
     };
   }
 
-  async updateUserAccessProfile(userId: string, updates: UserAccessProfileUpdate): Promise<void> {
-    if (isBackendSessionEnabled() && updates.role) {
-      await replaceUserRole(userId, { role: updates.role === 'admin' ? 'admin' : 'user' });
-    }
+  async updateUserAccessProfile(): Promise<void> {
+    return;
   }
 }
 
@@ -238,7 +232,7 @@ export async function getCustomerIdsForUser(userId: string): Promise<string[]> {
   const normalizedUserId = userId.trim();
   if (!normalizedUserId) return [];
 
-  if (isBackendCustomerAccessFlowEnabled()) {
+  if (isBackendCustomerAccessFlowEnabled() || isBackendSessionEnabled()) {
     return fetchUserCustomers(normalizedUserId);
   }
 
@@ -278,7 +272,7 @@ export async function addCustomerToUserAccess(userId: string, customerId: string
   }
 
   const nextCustomerIds = [...currentCustomerIds, normalizedCustomerId];
-  if (isBackendCustomerAccessFlowEnabled()) {
+  if (isBackendCustomerAccessFlowEnabled() || isBackendSessionEnabled()) {
     await replaceUserCustomers(normalizedUserId, { customerIds: nextCustomerIds });
   } else {
     await databricksAccessClient.updateUserAccessProfile(normalizedUserId, {
@@ -304,7 +298,7 @@ export async function removeCustomerFromUserAccess(userId: string, customerId: s
     return currentCustomerIds;
   }
 
-  if (isBackendCustomerAccessFlowEnabled()) {
+  if (isBackendCustomerAccessFlowEnabled() || isBackendSessionEnabled()) {
     await replaceUserCustomers(normalizedUserId, { customerIds: nextCustomerIds });
   } else {
     await databricksAccessClient.updateUserAccessProfile(normalizedUserId, {

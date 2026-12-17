@@ -1,29 +1,33 @@
-import type { NavRoute, Role } from './types';
+import type { NavRoute } from './types';
 
-function hasRequiredPermission(userPermissions: string[], requiredPermission: string): boolean {
-  if (userPermissions.includes(requiredPermission)) return true;
+export const PERMISSIONS = {
+  dashboardView: 'dashboard:view',
+  profileRead: 'profile:read',
+  profileUpdate: 'profile:update',
+  customersRead: 'customers:read',
+  customerAccessRead: 'customer-access:read',
+  customerAccessUpdate: 'customer-access:update',
+  vehiclesRead: 'vehicles:read',
+  vehiclesUpload: 'vehicles:upload',
+  productsRead: 'products:read',
+  usersRead: 'users:read',
+  usersRoleUpdate: 'users:role:update',
+  usersManagerUpdate: 'users:manager:update',
+} as const;
 
-  // Treat manage as a superset of view for the same domain, e.g. customers:manage -> customers:view.
-  if (requiredPermission.endsWith(':view')) {
-    const domain = requiredPermission.slice(0, requiredPermission.indexOf(':'));
-    return userPermissions.includes(`${domain}:manage`);
-  }
+export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 
-  return false;
+export function hasPermission(
+  userPermissions: readonly string[] | null | undefined,
+  requiredPermission: string,
+): boolean {
+  return Boolean(userPermissions?.includes(requiredPermission));
 }
 
 export function hasAccess(
-  userRoles: Role[] | undefined,
   userPermissions: string[] | undefined,
   route: NavRoute,
 ): boolean {
-  const roleAllowed =
-    !route.requiredRoles || route.requiredRoles.length === 0
-      ? true
-      : Boolean(userRoles && userRoles.length && userRoles.some((r) => route.requiredRoles!.includes(r)));
-
-  if (!roleAllowed) return false;
-
   if (!route.requiredPermissions || route.requiredPermissions.length === 0) {
     return true;
   }
@@ -32,5 +36,5 @@ export function hasAccess(
     return false;
   }
 
-  return route.requiredPermissions.every((permission) => hasRequiredPermission(userPermissions, permission));
+  return route.requiredPermissions.every((permission) => hasPermission(userPermissions, permission));
 }

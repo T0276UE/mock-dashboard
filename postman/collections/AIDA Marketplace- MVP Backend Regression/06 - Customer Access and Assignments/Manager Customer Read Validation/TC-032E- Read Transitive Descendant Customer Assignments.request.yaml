@@ -1,0 +1,37 @@
+$kind: http-request
+url: "{{baseUrl}}/users/{{testTransitiveUserId}}/customers"
+method: GET
+scripts:
+  - type: afterResponse
+    code: "pm.test(\"Transitive descendant customer read returns HTTP 200\", function () {
+
+
+      \    pm.response.to.have.status(200);
+
+
+      });
+
+
+      pm.test(\"Response is a customer assignment array\", function () {
+
+
+      \    pm.expect(pm.response.json()).to.be.an(\"array\");
+
+
+      });
+
+
+      pm.test(\"Customer assignments outside manager scope are filtered\", function () {
+
+
+      \    const customers = pm.response.json();
+
+
+      \    pm.expect(customers).to.deep.equal([]);
+
+
+      });
+
+      \ "
+    language: text/javascript
+order: 5000

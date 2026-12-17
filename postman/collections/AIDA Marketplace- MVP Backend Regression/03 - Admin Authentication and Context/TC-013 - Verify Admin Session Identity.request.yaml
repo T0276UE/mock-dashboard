@@ -1,0 +1,39 @@
+$kind: http-request
+description: Verifies the authenticated admin identity, current role, role-derived permissions, and customer-access response.
+url: "{{baseUrl}}{{sessionPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Admin session identity returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      let ready = false;
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          pm.test("Session identifies the configured admin and permission payload", function () {
+              pm.expect(data.userId).to.eql(pm.environment.get("adminUserId"));
+              pm.expect(data.name).to.eql(pm.collectionVariables.get("adminDisplayName"));
+              pm.expect(data.role).to.eql("admin");
+              pm.expect(data.status).to.eql("active");
+              pm.expect(data.effectiveRoles).to.eql(["user", "admin"]);
+              pm.expect(data.effectivePermissions).to.eql([
+                  "dashboard:view", "customers:manage", "vehicles:manage",
+                  "products:view", "users:manage"
+              ]);
+              pm.expect(data.managedCustomerIds).to.eql(
+                  JSON.parse(pm.collectionVariables.get("adminManagedCustomerIds") || "[]")
+              );
+          });
+          ready = data.userId === pm.environment.get("adminUserId") && data.role === "admin";
+      }
+      if (!ready) {
+          pm.execution.setNextRequest(null);
+          pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+              if (error) console.error("Could not clear cookies after failed admin session validation.");
+          });
+      }
+    language: text/javascript
+order: 3000

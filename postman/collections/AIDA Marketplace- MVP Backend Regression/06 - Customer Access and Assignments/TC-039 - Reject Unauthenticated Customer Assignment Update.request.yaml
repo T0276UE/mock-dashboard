@@ -1,0 +1,31 @@
+$kind: http-request
+description: Uses a validation-invalid payload so this authentication test cannot change persistent assignments.
+url: "{{baseUrl}}/users/{{testTargetUserId}}/customers"
+method: PUT
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "customerIds": null
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const name = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!name || !token) throw new Error("Run TC-044 before the anonymous write test.");
+      if (pm.collectionVariables.get("lastVerifiedIdentity")) {
+          throw new Error("Anonymous write test requires an empty verified-identity state.");
+      }
+      pm.request.headers.upsert({ key: name, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Unauthenticated customer assignment update returns HTTP 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 16523

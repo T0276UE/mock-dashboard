@@ -1,0 +1,60 @@
+$kind: http-request
+description: Creates or switches to the configured admin session and validates its response contract.
+url: "{{baseUrl}}{{loginPath}}"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "userId": "{{adminUserId}}"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      const headerName = pm.environment.get("csrfHeaderName");
+      const token = pm.environment.get("csrfToken");
+      if (!headerName || !token) throw new Error("Run the preceding CSRF token request first.");
+      pm.request.headers.upsert({ key: headerName, value: token });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("Admin session creation returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      let ready = false;
+      if (pm.response.code === 200) {
+          const data = pm.response.json();
+          const expectedPermissions = [
+              "dashboard:view", "customers:manage", "vehicles:manage",
+              "products:view", "users:manage"
+          ];
+          pm.test("Admin authentication response matches the configured identity", function () {
+              pm.expect(data.authenticated).to.eql(true);
+              pm.expect(data.userId).to.eql(pm.environment.get("adminUserId"));
+              pm.expect(data.organizationId).to.eql(pm.collectionVariables.get("adminOrganizationId"));
+              pm.expect(data.displayName).to.eql(pm.collectionVariables.get("adminDisplayName"));
+              pm.expect(data.status.toUpperCase()).to.eql("ACTIVE");
+              pm.expect(data.role).to.eql("admin");
+              pm.expect(data.effectiveRoles).to.eql(["user", "admin"]);
+              pm.expect(data.effectivePermissions).to.eql(expectedPermissions);
+              pm.expect(data.managedCustomerIds).to.eql(
+                  JSON.parse(pm.collectionVariables.get("adminManagedCustomerIds") || "[]")
+              );
+              pm.expect(Number.isFinite(Date.parse(data.issuedAt))).to.eql(true);
+          });
+          ready = data.authenticated === true &&
+              data.userId === pm.environment.get("adminUserId") &&
+              data.organizationId === pm.collectionVariables.get("adminOrganizationId") &&
+              data.role === "admin";
+      }
+      if (!ready) {
+          pm.execution.setNextRequest(null);
+          pm.cookies.jar().clear(pm.environment.get("serverUrl"), function (error) {
+              if (error) console.error("Could not clear cookies after failed admin authentication.");
+          });
+      }
+    language: text/javascript
+order: 2000

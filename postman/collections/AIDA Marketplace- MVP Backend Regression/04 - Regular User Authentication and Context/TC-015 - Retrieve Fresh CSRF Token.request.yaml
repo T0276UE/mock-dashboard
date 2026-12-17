@@ -1,0 +1,34 @@
+$kind: http-request
+description: Gets a fresh CSRF token immediately before switching to the configured regular user.
+url: "{{baseUrl}}{{csrfPath}}"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: |-
+      pm.environment.unset("csrfToken");
+      pm.environment.unset("csrfHeaderName");
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("CSRF token endpoint returns HTTP 200", function () {
+          pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+          const tokenData = pm.response.json();
+          pm.test("CSRF response contains token and header name", function () {
+              pm.expect(tokenData.token).to.be.a("string").and.not.empty;
+              pm.expect(tokenData.headerName).to.eql("X-XSRF-TOKEN");
+          });
+          if (tokenData.token && tokenData.headerName) {
+              pm.environment.set("csrfToken", tokenData.token);
+              pm.environment.set("csrfHeaderName", tokenData.headerName);
+          } else {
+              pm.execution.setNextRequest(null);
+          }
+      } else {
+          pm.execution.setNextRequest(null);
+      }
+    language: text/javascript
+order: 1000

@@ -57,7 +57,7 @@ function readField(row, ...keys) {
 }
 
 function normalizeRole(value) {
-  if (value === 'admin' || value === 'sysadmin' || value === 'user') return value;
+  if (value === 'admin') return 'admin';
   return 'user';
 }
 

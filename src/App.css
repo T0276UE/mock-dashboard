@@ -252,3 +252,35 @@
     width: 100%;
   }
 }
+.access-denied {
+  max-width: 720px;
+  margin: 72px auto;
+  padding: 40px;
+  border: 1px solid #dbe3ec;
+  border-radius: 16px;
+  background: #fff;
+  text-align: left;
+}
+
+.access-denied p {
+  margin: 0 0 8px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.access-denied h1 {
+  margin: 0 0 12px;
+}
+
+.access-denied span {
+  color: #64748b;
+}
+
+.access-loading {
+  padding: 72px 24px;
+  color: #64748b;
+  text-align: center;
+}
