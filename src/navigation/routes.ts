@@ -1,65 +1,56 @@
-import type { NavRoute, Role } from './types';
-
-const all: Role[] = ['user', 'sysadmin', 'admin'];
-const editors: Role[] = ['sysadmin', 'admin'];
-const viewers: Role[] = ['user', 'sysadmin', 'admin'];
+import type { NavRoute } from './types';
+import { PERMISSIONS } from './permissions';
 
 export const routes: NavRoute[] = [
   {
-    id: 'landing',
+    id: 'dashboard',
     path: '/',
-    name: 'Landing',
-    component: 'LandingPage',
+    name: 'Dashboard',
+    component: 'DashboardPage',
     exact: true,
-    requiredRoles: all,
-    requiredPermissions: ['dashboard:view'],
+    requiredPermissions: [PERMISSIONS.dashboardView],
   },
   {
     id: 'customers',
     path: '/customers',
     name: 'Customers',
     component: 'CustomersPage',
-    requiredRoles: viewers,
-    requiredPermissions: ['customers:view'],
+    requiredPermissions: [PERMISSIONS.customersRead],
   },
   {
     id: 'products',
     path: '/products',
     name: 'Products',
     component: 'ProductsPage',
-    requiredRoles: viewers,
-    requiredPermissions: ['products:view'],
+    requiredPermissions: [PERMISSIONS.productsRead],
   },
   {
     id: 'vehicles',
     path: '/vehicles',
     name: 'Vehicles',
     component: 'VehiclesPage',
-    requiredRoles: viewers,
-    requiredPermissions: ['vehicles:view'],
+    requiredPermissions: [PERMISSIONS.vehiclesRead],
   },
   {
     id: 'compat',
     path: '/compatibility',
     name: 'Compatibility',
     component: 'CompatibilityPage',
-    requiredRoles: viewers,
-    requiredPermissions: ['products:view'],
+    requiredPermissions: [PERMISSIONS.productsRead],
   },
   {
     id: 'manage',
     path: '/management',
     name: 'User Management',
     component: 'ManagementPage',
-    requiredRoles: editors,
-    requiredPermissions: ['users:manage'],
+    requiredPermissions: [PERMISSIONS.usersRead],
   },
   {
     id: 'profile',
     path: '/profile',
     name: 'Profile',
     component: 'ProfilePage',
-    requiredRoles: all,
+    requiredPermissions: [PERMISSIONS.profileRead],
     hideFromNavigation: true,
   },
 ];

@@ -5,6 +5,7 @@ import type { ProductAssignmentPayload, ProductAssignmentStatus } from '../../..
 import type { Vehicle } from '../../../types/customer';
 import { useUser } from '../../../context/UserContext';
 import { userCanViewVehicle } from '../../management/components/rolePermissions';
+import { hasPermission, PERMISSIONS } from '../../../navigation/permissions';
 import VehicleDetailDrawer from '../VehicleDetailDrawer';
 import VehicleUploadQueue, { type VehicleUploadBatch } from '../VehicleUploadQueue';
 import {
@@ -26,8 +27,14 @@ import {
 import VinUploadModal, { type CompletedVinUpload } from '../VinUploadModal';
 import './VehiclesPage.css';
 
+// Product assignment does not yet have a corresponding backend permission or
+// write endpoint in the approved catalog. Keep the drafted UI disabled.
+const productAssignmentEnabled = false;
+
 export default function VehiclesPage() {
   const { currentUser } = useUser();
+  const canUploadVehicles = hasPermission(currentUser?.permissions, PERMISSIONS.vehiclesUpload);
+  const canReadProducts = hasPermission(currentUser?.permissions, PERMISSIONS.productsRead);
   const [vehicles, setVehicles] = useState<Vehicle[]>(seededVehicles);
   const [searchTerm, setSearchTerm] = useState('');
   const [customerFilter, setCustomerFilter] = useState('All Customers');
@@ -47,27 +54,32 @@ export default function VehiclesPage() {
     buildInitialProductStatusMap(seededVehicles),
   );
 
-  const productCatalog = useMemo(() => {
-    return buildProductCatalog(vehicles);
-  }, [vehicles]);
-
   const visibleVehicles = useMemo(() => {
-    if (!currentUser) return vehicles;
+    if (!currentUser) return [];
 
     return vehicles.filter((vehicle) => userCanViewVehicle(currentUser, vehicle.customerId));
   }, [currentUser, vehicles]);
 
+  const scopedCustomers = useMemo(() => {
+    const allowed = new Set(currentUser?.managed_customer_ids ?? []);
+    return customers.filter((customer) => allowed.has(customer.customerId));
+  }, [currentUser?.managed_customer_ids]);
+
+  const productCatalog = useMemo(() => {
+    return canReadProducts ? buildProductCatalog(visibleVehicles) : [];
+  }, [canReadProducts, visibleVehicles]);
+
   const customerOptions = useMemo(
-    () => ['All Customers', ...Array.from(new Set(customers.map((customer) => customer.name)))],
-    [],
+    () => ['All Customers', ...Array.from(new Set(scopedCustomers.map((customer) => customer.name)))],
+    [scopedCustomers],
   );
   const makeOptions = useMemo(
-    () => ['All Makes', ...Array.from(new Set(vehicles.map((vehicle) => vehicle.make)))],
-    [vehicles],
+    () => ['All Makes', ...Array.from(new Set(visibleVehicles.map((vehicle) => vehicle.make)))],
+    [visibleVehicles],
   );
   const modelOptions = useMemo(
-    () => ['All Models', ...Array.from(new Set(vehicles.map((vehicle) => vehicle.model)))],
-    [vehicles],
+    () => ['All Models', ...Array.from(new Set(visibleVehicles.map((vehicle) => vehicle.model)))],
+    [visibleVehicles],
   );
 
   const filteredVehicles = useMemo(() => {
@@ -88,7 +100,16 @@ export default function VehiclesPage() {
   }, [filteredVehicles, selectedVehicleId]);
 
   const drawerVisible = isDrawerOpen && Boolean(selectedVehicle);
-  const visibleColumns = ['Select', 'Vehicle', 'Customer', 'VIN', 'Make', 'Model', 'Year', 'Product Status'];
+  const visibleColumns = [
+    'Select',
+    'Vehicle',
+    'Customer',
+    'VIN',
+    'Make',
+    'Model',
+    'Year',
+    ...(canReadProducts ? ['Product Status'] : []),
+  ];
   const filteredVehicleIds = useMemo(() => filteredVehicles.map((vehicle) => vehicle.vehicleId), [filteredVehicles]);
   const allVisibleSelected =
     filteredVehicleIds.length > 0 && filteredVehicleIds.every((vehicleId) => selectedVehicleIds.includes(vehicleId));
@@ -144,7 +165,7 @@ export default function VehiclesPage() {
   };
 
   const openProductModalForVehicles = (vehicleIds: string[]) => {
-    if (!vehicleIds.length) return;
+    if (!productAssignmentEnabled || !vehicleIds.length) return;
     setModalTargetVehicleIds(vehicleIds);
     setIsProductModalOpen(true);
   };
@@ -250,7 +271,9 @@ export default function VehiclesPage() {
         <button
           type="button"
           onClick={() => setIsVinUploadModalOpen(true)}
+          disabled={!canUploadVehicles}
           className="vehicles-primary-button vehicles-page-upload-button"
+          title={canUploadVehicles ? undefined : 'Requires vehicles:upload'}
         >
           Upload vehicles
         </button>
@@ -288,23 +311,24 @@ export default function VehiclesPage() {
                 <h2 className="vehicles-filter-title">Filter inventory</h2>
                 <div className="vehicles-filter-summary">{filteredVehicles.length.toLocaleString()} of {visibleVehicles.length.toLocaleString()} vehicles shown</div>
               </div>
-              <div className="vehicles-bulk-action">
+              {canReadProducts && <div className="vehicles-bulk-action">
                 <span className="vehicles-selection-count">{selectedVehicleIds.length} selected</span>
                 <button
                   type="button"
                   onClick={() => openProductModalForVehicles(selectedVehicleIds)}
-                  disabled={selectedVehicleIds.length === 0}
+                  disabled={!productAssignmentEnabled || selectedVehicleIds.length === 0}
+                  title="Product assignment is not available in the current permission catalog"
                   className="vehicles-bulk-button"
                   style={{
-                    border: selectedVehicleIds.length ? '1px solid #bfdbfe' : '1px solid #e0e5eb',
-                    background: selectedVehicleIds.length ? '#eff6ff' : '#f5f7f9',
-                    color: selectedVehicleIds.length ? '#1d4ed8' : '#98a2b3',
-                    cursor: selectedVehicleIds.length ? 'pointer' : 'not-allowed',
+                    border: productAssignmentEnabled && selectedVehicleIds.length ? '1px solid #bfdbfe' : '1px solid #e0e5eb',
+                    background: productAssignmentEnabled && selectedVehicleIds.length ? '#eff6ff' : '#f5f7f9',
+                    color: productAssignmentEnabled && selectedVehicleIds.length ? '#1d4ed8' : '#98a2b3',
+                    cursor: productAssignmentEnabled && selectedVehicleIds.length ? 'pointer' : 'not-allowed',
                   }}
                 >
                   Add products
                 </button>
-              </div>
+              </div>}
             </div>
             <div className="vehicles-filter-grid">
           <label className="vehicles-filter-field">
@@ -461,7 +485,7 @@ export default function VehiclesPage() {
                       <td className="vehicles-table-cell-truncate">{vehicle.make}</td>
                       <td className="vehicles-table-cell-truncate">{vehicle.model}</td>
                       <td style={{ textAlign: 'center' }}>{vehicle.year}</td>
-                      <td style={{ minWidth: 168, textAlign: 'center' }}>{renderProductStatusTags(vehicle)}</td>
+                      {canReadProducts && <td style={{ minWidth: 168, textAlign: 'center' }}>{renderProductStatusTags(vehicle)}</td>}
                     </tr>
                   );
                 })
@@ -494,6 +518,8 @@ export default function VehiclesPage() {
           <VehicleDetailDrawer
             vehicle={selectedVehicle}
             isOpen={drawerVisible}
+            canReadProducts={canReadProducts}
+            canAssignProducts={productAssignmentEnabled}
             onAddProducts={(vehicleId) => openProductModalForVehicles([vehicleId])}
           />
         </div>
@@ -502,16 +528,17 @@ export default function VehiclesPage() {
         <VehicleUploadQueue
           batches={uploadBatches}
           onUpload={() => setIsVinUploadModalOpen(true)}
+          canUpload={canUploadVehicles}
           onRemoveBatch={(batchId) => setUploadBatches((previous) => previous.filter((batch) => batch.id !== batchId))}
         />
       )}
 
       <ProductAssignmentModal
-        isOpen={isProductModalOpen}
+        isOpen={isProductModalOpen && productAssignmentEnabled}
         onClose={() => setIsProductModalOpen(false)}
         sourcePage="vehicles"
-        customers={customers}
-        vehicles={vehicles}
+        customers={scopedCustomers}
+        vehicles={visibleVehicles}
         products={productCatalog}
         presetVehicleIds={modalTargetVehicleIds}
         title="Assign products to vehicles"
@@ -519,10 +546,10 @@ export default function VehiclesPage() {
       />
 
       <VinUploadModal
-        isOpen={isVinUploadModalOpen}
+        isOpen={isVinUploadModalOpen && canUploadVehicles}
         onClose={() => setIsVinUploadModalOpen(false)}
         onUploadComplete={handleUploadComplete}
-        customers={customers}
+        customers={scopedCustomers}
       />
     </div>
   );

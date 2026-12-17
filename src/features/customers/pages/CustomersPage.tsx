@@ -4,9 +4,10 @@ import { customers, vehicles } from '../../../data/customers';
 import ProductTagTooltip from '../../../shared/components/ProductTagTooltip';
 import CustomerDetailPage from './CustomerDetailPage';
 import { useUser } from '../../../context/UserContext';
-import { userCanManageCustomer, userCanViewCustomer } from '../../management/components/rolePermissions';
+import { userCanViewCustomer } from '../../management/components/rolePermissions';
 import { navigateToCustomerDetail as navigateToCustomerDetailPath } from '../../../services/navigationService';
 import type { Customer, ProductInfo } from '../../../types/customer';
+import { hasPermission, PERMISSIONS } from '../../../navigation/permissions';
 
 const statusColors: Record<string, { bg: string; text: string; border: string }> = {
   Active: { bg: '#ecfdf5', text: '#15803d', border: '#86efac' },
@@ -16,8 +17,15 @@ const statusColors: Record<string, { bg: string; text: string; border: string }>
 
 type ViewMode = 'grid' | 'table';
 
+// The approved permission catalog has product read access, but no product-assignment
+// mutation permission yet. Keep the drafted controls visible but inert until that
+// backend operation and permission are defined together.
+const productAssignmentEnabled = false;
+
 export default function CustomersPage() {
   const { currentUser } = useUser();
+  const canReadProducts = hasPermission(currentUser?.permissions, PERMISSIONS.productsRead);
+  const canReadVehicles = hasPermission(currentUser?.permissions, PERMISSIONS.vehiclesRead);
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
@@ -25,7 +33,7 @@ export default function CustomersPage() {
   const [assignmentNotice, setAssignmentNotice] = useState<string | null>(null);
 
   const visibleCustomers = useMemo(() => {
-    if (!currentUser) return customers;
+    if (!currentUser) return [];
 
     return customers.filter((customer) => userCanViewCustomer(currentUser, customer.customerId));
   }, [currentUser]);
@@ -35,12 +43,22 @@ export default function CustomersPage() {
   );
 
   const productCatalog = useMemo(() => {
+    if (!canReadProducts) return [];
     const map = new Map<string, ProductInfo>();
-    customers.forEach((customer) => {
+    visibleCustomers.forEach((customer) => {
       customer.products.forEach((product) => map.set(product.abbreviation, product));
     });
     return Array.from(map.values());
-  }, []);
+  }, [canReadProducts, visibleCustomers]);
+
+  const visibleCustomerIds = useMemo(
+    () => new Set(visibleCustomers.map((customer) => customer.customerId)),
+    [visibleCustomers],
+  );
+  const visibleVehicles = useMemo(
+    () => canReadVehicles ? vehicles.filter((vehicle) => visibleCustomerIds.has(vehicle.customerId)) : [],
+    [canReadVehicles, visibleCustomerIds],
+  );
 
   // Set first customer as selected when in table view
   const activeDetailCustomerId = viewMode === 'table' ? (selectedCustomerId || filteredCustomers[0]?.customerId) : null;
@@ -53,6 +71,7 @@ export default function CustomersPage() {
   };
 
   const openEnrichmentForCustomer = (customerId: string) => {
+    if (!productAssignmentEnabled) return;
     setSelectedCustomerId(customerId);
     setAssignmentNotice(null);
     setIsAssignModalOpen(true);
@@ -72,21 +91,25 @@ export default function CustomersPage() {
                   if (!assignmentCustomerId) return;
                   openEnrichmentForCustomer(assignmentCustomerId);
                 }}
-                disabled={!assignmentCustomerId || !userCanManageCustomer(currentUser, assignmentCustomerId)}
+                disabled={!productAssignmentEnabled || !assignmentCustomerId}
+                title="Product assignment is not available in the current permission catalog"
                 style={{
                   padding: '10px 14px',
                   borderRadius: 10,
-                  border: assignmentCustomerId && userCanManageCustomer(currentUser, assignmentCustomerId) ? '1px solid #bfdbfe' : '1px solid #e5e7eb',
-                  background: assignmentCustomerId && userCanManageCustomer(currentUser, assignmentCustomerId) ? '#eff6ff' : '#f8fafc',
-                  color: assignmentCustomerId && userCanManageCustomer(currentUser, assignmentCustomerId) ? '#1d4ed8' : '#94a3b8',
+                  border: productAssignmentEnabled && assignmentCustomerId ? '1px solid #bfdbfe' : '1px solid #e5e7eb',
+                  background: productAssignmentEnabled && assignmentCustomerId ? '#eff6ff' : '#f8fafc',
+                  color: productAssignmentEnabled && assignmentCustomerId ? '#1d4ed8' : '#94a3b8',
                   fontWeight: 700,
-                  cursor: assignmentCustomerId && userCanManageCustomer(currentUser, assignmentCustomerId) ? 'pointer' : 'not-allowed',
+                  cursor: productAssignmentEnabled && assignmentCustomerId ? 'pointer' : 'not-allowed',
                   whiteSpace: 'nowrap',
                 }}
               >
                 + Product
               </button>
               <button
+                type="button"
+                disabled
+                title="Customer creation is not available in the current permission catalog"
                 style={{
                   padding: '10px 18px',
                   borderRadius: 10,
@@ -94,7 +117,8 @@ export default function CustomersPage() {
                   background: '#005a9c',
                   color: '#fff',
                   fontWeight: 600,
-                  cursor: 'pointer',
+                  cursor: 'not-allowed',
+                  opacity: 0.55,
                   whiteSpace: 'nowrap',
                 }}
               >
@@ -226,15 +250,18 @@ export default function CustomersPage() {
                   </span>
                 </div>
 
-                <div style={{ fontSize: 12, color: '#374151', textAlign: 'left' }}>
+                {(canReadProducts || canReadVehicles) && <div style={{ fontSize: 12, color: '#374151', textAlign: 'left' }}>
                   <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                    {customer.metrics.productsAssigned} products · {(customer.metrics.totalVehicles / 1000).toFixed(1)}k vehicles
+                    {[
+                      canReadProducts ? `${customer.metrics.productsAssigned} products` : null,
+                      canReadVehicles ? `${(customer.metrics.totalVehicles / 1000).toFixed(1)}k vehicles` : null,
+                    ].filter(Boolean).join(' · ')}
                   </div>
-                </div>
+                </div>}
 
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
-                  <ProductTagTooltip products={customer.products} columnCount={2} />
-                  <div style={{ display: 'flex', gap: 6, fontSize: 11, color: '#6b7280', marginLeft: 'auto' }}>
+                {(canReadProducts || canReadVehicles) && <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+                  {canReadProducts && <ProductTagTooltip products={customer.products} columnCount={2} />}
+                  {canReadVehicles && <div style={{ display: 'flex', gap: 6, fontSize: 11, color: '#6b7280', marginLeft: 'auto' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                       <span style={{ color: '#16a34a' }}>●</span>
                       {customer.metrics.onlineVehicles}
@@ -247,12 +274,14 @@ export default function CustomersPage() {
                       <span style={{ color: '#f59e0b' }}>●</span>
                       {customer.metrics.pausedVehicles}
                     </div>
-                  </div>
-                </div>
+                  </div>}
+                </div>}
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 4 }}>
+                {canReadProducts && <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 4 }}>
                   <button
                     type="button"
+                    disabled={!productAssignmentEnabled}
+                    title="Product assignment is not available in the current permission catalog"
                     onClick={(event) => {
                       event.stopPropagation();
                       openEnrichmentForCustomer(customer.customerId);
@@ -265,13 +294,14 @@ export default function CustomersPage() {
                       color: '#1d4ed8',
                       fontWeight: 700,
                       fontSize: 12,
-                      cursor: 'pointer',
+                      cursor: productAssignmentEnabled ? 'pointer' : 'not-allowed',
+                      opacity: productAssignmentEnabled ? 1 : 0.55,
                     }}
                   >
                     + Product
                   </button>
                   <span style={{ color: '#64748b', fontSize: 11 }}>Opens assignment flow for this customer</span>
-                </div>
+                </div>}
               </div>
             );
           })}
@@ -284,7 +314,12 @@ export default function CustomersPage() {
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead style={{ background: '#f9fafb', position: 'sticky', top: 0 }}>
                 <tr>
-                  {['Customer', 'Status', 'Products', 'Vehicles', 'Activity'].map((label) => (
+                  {[
+                    'Customer',
+                    'Status',
+                    ...(canReadProducts ? ['Products'] : []),
+                    ...(canReadVehicles ? ['Vehicles', 'Activity'] : []),
+                  ].map((label) => (
                     <th
                       key={label}
                       style={{
@@ -342,18 +377,18 @@ export default function CustomersPage() {
                           {customer.status}
                         </span>
                       </td>
-                      <td style={{ padding: '12px 16px', color: '#374151', fontSize: 14 }}>{customer.metrics.productsAssigned}</td>
-                      <td style={{ padding: '12px 16px', color: '#374151', fontSize: 14 }}>
+                      {canReadProducts && <td style={{ padding: '12px 16px', color: '#374151', fontSize: 14 }}>{customer.metrics.productsAssigned}</td>}
+                      {canReadVehicles && <td style={{ padding: '12px 16px', color: '#374151', fontSize: 14 }}>
                         {(customer.metrics.totalVehicles / 1000).toFixed(1)}k
-                      </td>
-                      <td style={{ padding: '12px 16px', fontSize: 12, color: '#6b7280' }}>
+                      </td>}
+                      {canReadVehicles && <td style={{ padding: '12px 16px', fontSize: 12, color: '#6b7280' }}>
                         <div style={{ display: 'flex', gap: 4 }}>
                           <span style={{ color: '#16a34a', fontWeight: 600 }}>●</span>
                           <span>{customer.metrics.onlineVehicles}</span>
                           <span style={{ color: '#ef4444', fontWeight: 600, marginLeft: 6 }}>●</span>
                           <span>{customer.metrics.offlineVehicles}</span>
                         </div>
-                      </td>
+                      </td>}
                     </tr>
                   );
                 })}
@@ -389,11 +424,11 @@ export default function CustomersPage() {
       )}
 
       <ProductAssignmentModal
-        isOpen={isAssignModalOpen}
+        isOpen={isAssignModalOpen && productAssignmentEnabled}
         onClose={() => setIsAssignModalOpen(false)}
         sourcePage="customers"
-        customers={customers}
-        vehicles={vehicles}
+        customers={visibleCustomers}
+        vehicles={visibleVehicles}
         products={productCatalog}
         presetCustomerIds={assignmentCustomerId ? [assignmentCustomerId] : []}
         title="Select eligible vehicles"

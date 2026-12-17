@@ -54,6 +54,11 @@
   background: #04558f;
 }
 
+.vehicles-primary-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .vehicles-primary-button:focus-visible,
 .vehicles-filter-control:focus-visible,
 .vehicles-view-tab:focus-visible {

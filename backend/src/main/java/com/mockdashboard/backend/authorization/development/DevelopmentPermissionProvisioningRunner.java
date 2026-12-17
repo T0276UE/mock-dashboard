@@ -76,11 +76,14 @@ public class DevelopmentPermissionProvisioningRunner implements ApplicationRunne
             case "provision-customer-assignment-write" -> provisionCustomerAssignmentWrite(expectedHost);
             case "provision-user-role-update" -> provisionUserRoleUpdate(expectedHost);
             case "provision-user-manager-update" -> provisionUserManagerUpdate(expectedHost);
+            case "provision-demo-profiles" -> provisionDemoProfiles(expectedHost);
+            case "cleanup-demo-profiles" -> cleanupDemoProfiles(expectedHost);
             case "cleanup" -> cleanup(expectedHost);
             default -> throw new IllegalArgumentException(
                 "Provisioning action must be inspect, provision, provision-user-visibility, "
                     + "provision-customer-assignment-write, provision-user-role-update, "
-                    + "provision-user-manager-update, or cleanup."
+                    + "provision-user-manager-update, provision-demo-profiles, "
+                    + "cleanup-demo-profiles, or cleanup."
             );
         }
         SpringApplication.exit(applicationContext);
@@ -195,8 +198,61 @@ public class DevelopmentPermissionProvisioningRunner implements ApplicationRunne
         logCreatedGrants(snapshot);
     }
 
+    private void provisionDemoProfiles(String expectedHost) throws IOException {
+        UUID snapshotId = UUID.randomUUID();
+        Path snapshotPath = snapshotPath(snapshotId);
+        System.out.printf("Preparing multi-profile recovery snapshot-id=%s%n", snapshotId);
+        DevelopmentProfileProvisioningSnapshot snapshot = provisioningService.provisionDemoProfiles(
+            expectedHost,
+            requiredUserId("alice"),
+            requiredUserId("bob"),
+            requiredUserId("eva"),
+            requiredUserId("jade"),
+            snapshotPath
+        );
+        System.out.printf(
+            "Provisioned %d scoped grants across %d development profiles; snapshot-id=%s%n",
+            snapshot.provisionedGrants().size(),
+            snapshot.provisionedRoles().size(),
+            snapshotId
+        );
+        snapshot.provisionedGrants().forEach(this::logCreatedGrant);
+    }
+
+    private void cleanupDemoProfiles(String expectedHost) throws IOException {
+        UUID snapshotId = UUID.fromString(
+            environment.getRequiredProperty("authorization.development-provisioning.snapshot-id")
+        );
+        Path snapshotPath = snapshotPath(snapshotId);
+        if (Files.isSymbolicLink(snapshotPath) || !Files.isRegularFile(snapshotPath)) {
+            throw new IllegalArgumentException("The multi-profile provisioning snapshot file does not exist.");
+        }
+        DevelopmentProfileProvisioningSnapshot snapshot =
+            objectMapper.readValue(snapshotPath.toFile(), DevelopmentProfileProvisioningSnapshot.class);
+        DevelopmentPermissionProvisioningService.ProfileCleanupResult result =
+            provisioningService.cleanupDemoProfiles(expectedHost, snapshot);
+        System.out.printf(
+            "Multi-profile cleanup complete: grantsRevoked=%d catalogFlagsRestored=%d "
+                + "rolesRestored=%d; snapshot-id=%s retained%n",
+            result.grantsRevoked(),
+            result.catalogFlagsRestored(),
+            result.rolesRestored(),
+            snapshotId
+        );
+    }
+
+    private UUID requiredUserId(String profileName) {
+        return UUID.fromString(environment.getRequiredProperty(
+            "authorization.development-provisioning." + profileName + "-user-id"
+        ));
+    }
+
     private void logCreatedGrants(DevelopmentProvisioningSnapshot snapshot) {
-        snapshot.provisionedGrants().forEach(grant -> System.out.printf(
+        snapshot.provisionedGrants().forEach(this::logCreatedGrant);
+    }
+
+    private void logCreatedGrant(DevelopmentProvisionedGrant grant) {
+        System.out.printf(
             "Provisioned grant-id=%d permission=%s scope=%s:%s state-version=%d audit-event-id=%d%n",
             grant.grantId(),
             grant.permissionCode(),
@@ -204,7 +260,7 @@ public class DevelopmentPermissionProvisioningRunner implements ApplicationRunne
             grant.scopeId(),
             grant.resultingStateVersion(),
             grant.auditEventId()
-        ));
+        );
     }
 
     private Path snapshotPath(UUID snapshotId) throws IOException {

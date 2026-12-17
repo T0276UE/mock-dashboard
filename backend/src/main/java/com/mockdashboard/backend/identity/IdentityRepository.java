@@ -54,6 +54,12 @@ public class IdentityRepository {
         return jdbcTemplate.query(sql, this::mapUserProfile);
     }
 
+    public List<DbUserProfile> findUserProfilesByOrganizationId(UUID organizationId) {
+        String sql = buildUserProfileSql()
+            + " where au.organization_id = ? order by au.display_name asc, au.id asc";
+        return jdbcTemplate.query(sql, this::mapUserProfile, organizationId);
+    }
+
     public List<DbUserProfile> findActiveUserProfiles(UUID organizationId) {
         String sql = buildUserProfileSql()
             + " where au.status = 'ACTIVE' and au.organization_id = ? order by au.display_name asc, au.id asc";
